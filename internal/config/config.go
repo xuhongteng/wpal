@@ -5,6 +5,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -26,8 +27,28 @@ type Config struct {
 
 // ServerConfig 是服务监听相关配置。
 type ServerConfig struct {
-	Listen   string `yaml:"listen"`
-	BasePath string `yaml:"base_path"`
+	// Enabled 控制是否启动 HTTP/WebSocket 服务；设为 false 时以零端口静默模式运行。
+	Enabled *bool  `yaml:"enabled"`
+	Listen  string `yaml:"listen"`
+	// WebUI 独立控制是否挂载内置 Web 看板（设为 false 时仍可提供 /metrics 与 API）。
+	WebUI     *bool  `yaml:"web_ui"`
+	BasePath  string `yaml:"base_path"`
+	AuthToken string `yaml:"auth_token"`
+}
+
+// IsEnabled 报告是否启用 HTTP/WebSocket 服务（默认启用）。
+func (s ServerConfig) IsEnabled() bool {
+	return s.Enabled == nil || *s.Enabled
+}
+
+// IsWebUIEnabled 报告是否启用内置 WebUI 静态看板（默认启用）。
+func (s ServerConfig) IsWebUIEnabled() bool {
+	return s.WebUI == nil || *s.WebUI
+}
+
+// WebUIEnabled 综合判断最终是否挂载前端静态看板。
+func (c Config) WebUIEnabled() bool {
+	return c.Server.IsEnabled() && c.Server.IsWebUIEnabled() && !c.Agent.Headless
 }
 
 // CollectConfig 是采集相关配置。
@@ -54,12 +75,20 @@ type HistoryConfig struct {
 
 // AlertsConfig 是告警阈值配置。
 type AlertsConfig struct {
-	CPU    Threshold `yaml:"cpu"`
-	Memory Threshold `yaml:"memory"`
-	Swap   Threshold `yaml:"swap"`
-	Disk   Threshold `yaml:"disk"`
-	Inode  Threshold `yaml:"inode"`
-	Load   Threshold `yaml:"load"`
+	CPU     Threshold     `yaml:"cpu"`
+	Memory  Threshold     `yaml:"memory"`
+	Swap    Threshold     `yaml:"swap"`
+	Disk    Threshold     `yaml:"disk"`
+	Inode   Threshold     `yaml:"inode"`
+	Load    Threshold     `yaml:"load"`
+	Webhook WebhookConfig `yaml:"webhook"`
+}
+
+// WebhookConfig 是告警事件外发 Webhook 配置。
+type WebhookConfig struct {
+	URL     string            `yaml:"url"`
+	Timeout string            `yaml:"timeout"`
+	Headers map[string]string `yaml:"headers"`
 }
 
 // AgentConfig 是标准化边缘采集探针相关配置。
@@ -104,12 +133,13 @@ func Default() Config {
 			Enabled: true, Retain: "168h", PersistInterval: "10s", DataDir: "data",
 		},
 		Alerts: AlertsConfig{
-			CPU:    Threshold{Warn: 80, Crit: 93, Hold: "30s", Recover: "20s"},
-			Memory: Threshold{Warn: 85, Crit: 94, Hold: "20s", Recover: "20s"},
-			Swap:   Threshold{Warn: 50, Crit: 85, Hold: "60s", Recover: "30s"},
-			Disk:   Threshold{Warn: 80, Crit: 90, Hold: "60s", Recover: "60s"},
-			Inode:  Threshold{Warn: 85, Crit: 95, Hold: "60s", Recover: "60s"},
-			Load:   Threshold{Warn: 1.5, Crit: 3.0, Hold: "45s", Recover: "30s"},
+			CPU:     Threshold{Warn: 80, Crit: 93, Hold: "30s", Recover: "20s"},
+			Memory:  Threshold{Warn: 85, Crit: 94, Hold: "20s", Recover: "20s"},
+			Swap:    Threshold{Warn: 50, Crit: 85, Hold: "60s", Recover: "30s"},
+			Disk:    Threshold{Warn: 80, Crit: 90, Hold: "60s", Recover: "60s"},
+			Inode:   Threshold{Warn: 85, Crit: 95, Hold: "60s", Recover: "60s"},
+			Load:    Threshold{Warn: 1.5, Crit: 3.0, Hold: "45s", Recover: "30s"},
+			Webhook: WebhookConfig{Timeout: "5s", Headers: map[string]string{}},
 		},
 		Agent: AgentConfig{
 			Headless: false,
@@ -146,11 +176,24 @@ func (c *Config) applyEnv() {
 		return os.Getenv("LITESIGHT_" + k)
 	}
 
+	if v := getEnv("SERVER_ENABLED"); v != "" {
+		if b, ok := parseBoolEnv(v); ok {
+			c.Server.Enabled = &b
+		}
+	}
 	if v := getEnv("LISTEN"); v != "" {
 		c.Server.Listen = v
 	}
+	if v := getEnv("WEB_UI"); v != "" {
+		if b, ok := parseBoolEnv(v); ok {
+			c.Server.WebUI = &b
+		}
+	}
 	if v := getEnv("BASE_PATH"); v != "" {
 		c.Server.BasePath = v
+	}
+	if v := getEnv("AUTH_TOKEN"); v != "" {
+		c.Server.AuthToken = v
 	}
 	if v := getEnv("INTERVAL"); v != "" {
 		c.Collect.Interval = v
@@ -190,11 +233,39 @@ func (c *Config) applyEnv() {
 	if v := getEnv("NODE_ID"); v != "" {
 		c.Agent.NodeID = v
 	}
+	if v := getEnv("WEBHOOK_URL"); v != "" {
+		c.Alerts.Webhook.URL = v
+	}
+	if v := getEnv("WEBHOOK_TIMEOUT"); v != "" {
+		c.Alerts.Webhook.Timeout = v
+	}
+}
+
+func parseBoolEnv(v string) (bool, bool) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on":
+		return true, true
+	case "0", "false", "no", "off":
+		return false, true
+	default:
+		return false, false
+	}
 }
 
 var prometheusLabelRegex = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 
+// Validate 校验当前配置的合法性（供命令行覆盖参数后复检）。
+func (c *Config) Validate() error {
+	return c.validate()
+}
+
 func (c *Config) validate() error {
+	if c.Server.IsEnabled() && strings.HasPrefix(c.Server.Listen, "unix://") {
+		sockPath := strings.TrimSpace(strings.TrimPrefix(c.Server.Listen, "unix://"))
+		if sockPath == "" {
+			return fmt.Errorf("server.listen unix:// 后的 socket 路径不能为空")
+		}
+	}
 	if _, err := c.CollectDuration(); err != nil {
 		return err
 	}
@@ -230,7 +301,24 @@ func (c *Config) validate() error {
 			return fmt.Errorf("agent.labels 键名 %q 不合法（必须符合 Prometheus 标签格式 ^[a-zA-Z_][a-zA-Z0-9_]*$）", k)
 		}
 	}
+	if c.Alerts.Webhook.URL != "" {
+		u, err := url.Parse(c.Alerts.Webhook.URL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return fmt.Errorf("alerts.webhook.url %q 不合法（必须为有效的 http/https 地址）", c.Alerts.Webhook.URL)
+		}
+	}
+	if _, err := c.WebhookTimeoutDuration(); err != nil {
+		return err
+	}
 	return nil
+}
+
+// WebhookTimeoutDuration 返回告警 Webhook 请求超时时间。
+func (c *Config) WebhookTimeoutDuration() (time.Duration, error) {
+	if strings.TrimSpace(c.Alerts.Webhook.Timeout) == "" {
+		return 5 * time.Second, nil
+	}
+	return parseDur(c.Alerts.Webhook.Timeout, "alerts.webhook.timeout")
 }
 
 // CollectDuration 返回采样周期。

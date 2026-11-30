@@ -147,3 +147,80 @@ func TestThresholdDisabledSkipsValidation(t *testing.T) {
 		t.Fatal("未配置 enabled 的规则应默认启用")
 	}
 }
+
+func TestServerSwitchesAuthAndWebhook(t *testing.T) {
+	def := Default()
+	if !def.Server.IsEnabled() || !def.Server.IsWebUIEnabled() || !def.WebUIEnabled() {
+		t.Fatal("默认配置下应启用 HTTP 服务与 WebUI")
+	}
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	body := `
+server:
+  enabled: false
+  web_ui: false
+  listen: "unix:///tmp/wpal-test.sock"
+  auth_token: "secret-from-file"
+alerts:
+  webhook:
+    url: "https://example.com/hook"
+    timeout: "8s"
+    headers:
+      X-Custom: "abc"
+`
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(path)
+	if err != nil {
+		t.Fatalf("加载配置失败: %v", err)
+	}
+	if c.Server.IsEnabled() || c.Server.IsWebUIEnabled() || c.WebUIEnabled() {
+		t.Fatalf("应关闭 server 与 web_ui: enabled=%v webui=%v", c.Server.IsEnabled(), c.Server.IsWebUIEnabled())
+	}
+	if c.Server.AuthToken != "secret-from-file" {
+		t.Errorf("auth_token 不对: %q", c.Server.AuthToken)
+	}
+	if d, err := c.WebhookTimeoutDuration(); err != nil || d != 8*time.Second {
+		t.Errorf("webhook timeout 不对: d=%v err=%v", d, err)
+	}
+	if c.Alerts.Webhook.Headers["X-Custom"] != "abc" {
+		t.Errorf("webhook headers 不对: %+v", c.Alerts.Webhook.Headers)
+	}
+
+	// 环境变量覆盖开关
+	t.Setenv("WPAL_SERVER_ENABLED", "true")
+	t.Setenv("WPAL_WEB_UI", "1")
+	t.Setenv("WPAL_AUTH_TOKEN", "env-token")
+	t.Setenv("WPAL_WEBHOOK_URL", "http://127.0.0.1:9000/alert")
+	t.Setenv("WPAL_WEBHOOK_TIMEOUT", "3s")
+
+	c2, err := Load(path)
+	if err != nil {
+		t.Fatalf("环境变量覆盖后加载失败: %v", err)
+	}
+	if !c2.Server.IsEnabled() || !c2.Server.IsWebUIEnabled() || !c2.WebUIEnabled() {
+		t.Fatal("环境变量应重新开启 server 与 web_ui")
+	}
+	if c2.Server.AuthToken != "env-token" || c2.Alerts.Webhook.URL != "http://127.0.0.1:9000/alert" {
+		t.Fatalf("环境变量覆盖值不对: %+v %+v", c2.Server, c2.Alerts.Webhook)
+	}
+	if d, _ := c2.WebhookTimeoutDuration(); d != 3*time.Second {
+		t.Errorf("webhook timeout 覆盖不对: %v", d)
+	}
+}
+
+func TestValidateRejectsBadWebhookAndUnixListen(t *testing.T) {
+	c := Default()
+	c.Alerts.Webhook.URL = "ftp://invalid.example.com"
+	if err := c.Validate(); err == nil {
+		t.Error("非法 webhook scheme 应报错")
+	}
+
+	c2 := Default()
+	c2.Server.Listen = "unix://"
+	if err := c2.Validate(); err == nil {
+		t.Error("空 unix:// 路径应报错")
+	}
+}

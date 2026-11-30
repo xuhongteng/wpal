@@ -3,6 +3,9 @@
 // 用法：
 //
 //	wpal                    # 以默认配置启动服务
+//	wpal status             # 在终端快速查看本机实时状态摘要
+//	wpal --no-server        # 零端口静默模式（只采集落盘与 Webhook 告警）
+//	wpal --no-ui            # 仅开放 API 与 /metrics，不挂载 Web 看板
 //	wpal --config /etc/wpal/config.yaml
 //	wpal --dump             # 采集一次快照并输出 JSON（便于脚本/比对）
 //	wpal --version
@@ -20,6 +23,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"strings"
 	"syscall"
 	"time"
 
@@ -43,22 +47,30 @@ func main() {
 // 这里刻意不让 main 直接 os.Exit：采集器用 defer 关闭，
 // 在 main 里直接退出会让 defer 跳过，句柄泄漏。
 func run() int {
+	if len(os.Args) > 1 && os.Args[1] == "status" {
+		return runStatus(os.Args[2:])
+	}
+
 	var (
-		cfgPath  = flag.String("config", "", "配置文件路径（YAML）")
-		showVer  = flag.Bool("version", false, "打印版本信息并退出")
-		dump     = flag.Bool("dump", false, "采集一次快照并以 JSON 输出后退出")
-		dumpAll  = flag.Bool("dump-all", false, "输出全部采样帧（JSON 数组）")
-		listen   = flag.String("listen", "", "监听地址，覆盖配置文件")
-		basePath = flag.String("base-path", "", "部署子路径，如 /monitor")
-		dataDir  = flag.String("data-dir", "", "数据目录")
-		hostRoot = flag.String("host-root", "", "宿主根目录挂载点（容器场景）")
-		label    = flag.String("label", "", "展示用的主机名")
-		topProcs = flag.Int("top", 0, "进程榜长度")
-		repeat   = flag.Int("repeat", 1, "--dump 的采样轮数")
-		interval = flag.Duration("interval", 0, "--dump 多轮采样之间的间隔")
-		headless = flag.Bool("headless", false, "以纯 Agent 探针模式运行（关闭 Web 界面与本地历史落盘，降低资源开销）")
-		cluster  = flag.String("cluster", "", "归属的集群或分组名称，覆盖配置文件")
-		nodeID   = flag.String("node-id", "", "节点唯一标识，覆盖配置文件")
+		cfgPath    = flag.String("config", "", "配置文件路径（YAML）")
+		showVer    = flag.Bool("version", false, "打印版本信息并退出")
+		dump       = flag.Bool("dump", false, "采集一次快照并以 JSON 输出后退出")
+		dumpAll    = flag.Bool("dump-all", false, "输出全部采样帧（JSON 数组）")
+		listen     = flag.String("listen", "", "监听地址（支持 TCP 或 unix:///path.sock），覆盖配置文件")
+		basePath   = flag.String("base-path", "", "部署子路径，如 /monitor")
+		dataDir    = flag.String("data-dir", "", "数据目录")
+		hostRoot   = flag.String("host-root", "", "宿主根目录挂载点（容器场景）")
+		label      = flag.String("label", "", "展示用的主机名")
+		topProcs   = flag.Int("top", 0, "进程榜长度")
+		repeat     = flag.Int("repeat", 1, "--dump 的采样轮数")
+		interval   = flag.Duration("interval", 0, "--dump 多轮采样之间的间隔")
+		headless   = flag.Bool("headless", false, "以纯 Agent 探针模式运行（关闭 Web 界面与本地历史落盘，降低资源开销）")
+		noServer   = flag.Bool("no-server", false, "关闭 HTTP/WS 服务，以零端口静默模式运行")
+		noUI       = flag.Bool("no-ui", false, "关闭内置 WebUI 看板，仅保留 API 与 /metrics")
+		authToken  = flag.String("token", "", "访问令牌，覆盖配置文件")
+		webhookURL = flag.String("webhook", "", "告警外发 Webhook URL，覆盖配置文件")
+		cluster    = flag.String("cluster", "", "归属的集群或分组名称，覆盖配置文件")
+		nodeID     = flag.String("node-id", "", "节点唯一标识，覆盖配置文件")
 	)
 	flag.Parse()
 
@@ -94,11 +106,29 @@ func run() int {
 	if *headless {
 		cfg.Agent.Headless = true
 	}
+	if *noServer {
+		f := false
+		cfg.Server.Enabled = &f
+	}
+	if *noUI {
+		f := false
+		cfg.Server.WebUI = &f
+	}
+	if *authToken != "" {
+		cfg.Server.AuthToken = *authToken
+	}
+	if *webhookURL != "" {
+		cfg.Alerts.Webhook.URL = *webhookURL
+	}
 	if *cluster != "" {
 		cfg.Agent.Cluster = *cluster
 	}
 	if *nodeID != "" {
 		cfg.Agent.NodeID = *nodeID
+	}
+	if err := cfg.Validate(); err != nil {
+		fmt.Fprintf(os.Stderr, "配置错误: %v\n", err)
+		return 1
 	}
 
 	procDur, err := cfg.ProcessDuration()
@@ -209,20 +239,58 @@ func runServer(cfg config.Config, col collector.Collector) error {
 	engine := alerts.New(buildRules(cfg))
 
 	smp := sampler.New(col, collectDur, persistDur, ring, events, engine)
+	if cfg.Alerts.Webhook.URL != "" {
+		webhookTimeout, err := cfg.WebhookTimeoutDuration()
+		if err != nil {
+			return err
+		}
+		notifier := alerts.NewWebhookNotifier(alerts.WebhookOptions{
+			URL:     cfg.Alerts.Webhook.URL,
+			Timeout: webhookTimeout,
+			Headers: cfg.Alerts.Webhook.Headers,
+			Cluster: cfg.Agent.Cluster,
+		})
+		defer notifier.Close()
+		smp.SetNotifier(notifier)
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go smp.Run(ctx)
 
-	// Headless 纯探针模式不挂载前端静态文件，进一步收敛常驻内存
+	// 零端口静默模式：不启动 HTTP/WS 服务、不挂载前端、不占用任何端口，仅后台采集落盘与外发告警
+	if !cfg.Server.IsEnabled() {
+		debug.FreeOSMemory()
+		debug.SetGCPercent(40)
+
+		sigCh := make(chan os.Signal, 1)
+		signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+
+		fmt.Printf("wpal %s\n", version.Get().String())
+		fmt.Printf("  模式   : 零端口静默模式（HTTP/WebUI 已关闭，不占用任何端口）\n")
+		fmt.Printf("  采样   : 每 %s\n", collectDur)
+		if ring != nil {
+			fmt.Printf("  历史   : %s（留存 %s）\n", filepath.Join(dataDir, "history.db"), cfg.History.Retain)
+		}
+		if cfg.Alerts.Webhook.URL != "" {
+			fmt.Printf("  告警   : Webhook 已启用\n")
+		}
+		<-sigCh
+		fmt.Fprintln(os.Stderr, "\n收到退出信号，正在关闭…")
+		cancel()
+		return nil
+	}
+
+	// Headless 模式或显式关闭 WebUI 时不挂载前端静态文件，进一步收敛常驻内存
 	var webFS = web.Sub()
-	if cfg.Agent.Headless {
+	if !cfg.WebUIEnabled() {
 		webFS = nil
 	}
 
 	srv := server.New(smp, ring, events, webFS, server.Options{
-		BasePath: cfg.Server.BasePath,
-		Agent:    cfg.Agent,
+		BasePath:  cfg.Server.BasePath,
+		AuthToken: cfg.Server.AuthToken,
+		Agent:     cfg.Agent,
 	})
 
 	// Headless 探针每秒只做一两次 ps 调用，几乎没有并行负载。
@@ -240,8 +308,13 @@ func runServer(cfg config.Config, col collector.Collector) error {
 	// 但能把常驻 RSS 压到接近真实工作集的水平。
 	debug.SetGCPercent(40)
 
+	ln, cleanup, err := openListener(cfg.Server.Listen)
+	if err != nil {
+		return fmt.Errorf("监听 %s 失败: %w", cfg.Server.Listen, err)
+	}
+	defer cleanup()
+
 	httpSrv := &http.Server{
-		Addr:              cfg.Server.Listen,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		// 不设 WriteTimeout：WebSocket 是长连接，由 IdleTimeout 之外的连接自行管理
@@ -260,21 +333,40 @@ func runServer(cfg config.Config, col collector.Collector) error {
 		_ = httpSrv.Shutdown(shutCtx)
 	}()
 
+	isUnix := strings.HasPrefix(cfg.Server.Listen, "unix://")
 	fmt.Printf("wpal %s\n", version.Get().String())
-	fmt.Printf("  监听   : %s%s\n", cfg.Server.Listen, cfg.Server.BasePath)
+	if isUnix {
+		fmt.Printf("  监听   : %s（Unix Socket，零 TCP 端口占用）\n", cfg.Server.Listen)
+	} else {
+		fmt.Printf("  监听   : %s%s\n", cfg.Server.Listen, cfg.Server.BasePath)
+	}
 	fmt.Printf("  采样   : 每 %s\n", collectDur)
+	if cfg.Server.AuthToken != "" {
+		fmt.Printf("  鉴权   : 已开启令牌校验\n")
+	}
+	if cfg.Alerts.Webhook.URL != "" {
+		fmt.Printf("  告警   : Webhook 已启用\n")
+	}
 	if cfg.Agent.Headless {
 		fmt.Printf("  模式   : Headless 纯探针模式（关闭 Web 看板与磁盘历史）\n")
-		fmt.Printf("  指标   : http://%s%s/metrics\n", cfg.Server.Listen, cfg.Server.BasePath)
+		if !isUnix {
+			fmt.Printf("  指标   : http://%s%s/metrics\n", cfg.Server.Listen, cfg.Server.BasePath)
+		}
 	} else {
 		if ring != nil {
 			fmt.Printf("  历史   : %s（留存 %s）\n", filepath.Join(dataDir, "history.db"), cfg.History.Retain)
 		}
-		fmt.Printf("  看板   : http://%s%s/\n", cfg.Server.Listen, cfg.Server.BasePath)
-		fmt.Printf("  指标   : http://%s%s/metrics\n", cfg.Server.Listen, cfg.Server.BasePath)
+		if !cfg.WebUIEnabled() {
+			fmt.Printf("  看板   : 已关闭（仅提供 API 与 /metrics）\n")
+		} else if !isUnix {
+			fmt.Printf("  看板   : http://%s%s/\n", cfg.Server.Listen, cfg.Server.BasePath)
+		}
+		if !isUnix {
+			fmt.Printf("  指标   : http://%s%s/metrics\n", cfg.Server.Listen, cfg.Server.BasePath)
+		}
 	}
 
-	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil

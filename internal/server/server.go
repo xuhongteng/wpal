@@ -20,6 +20,8 @@ import (
 type Options struct {
 	// BasePath 是部署在子路径下时的前缀，例如 "/monitor"。
 	BasePath string
+	// AuthToken 为空时不启用鉴权；非空时所有数据接口、WebSocket 与看板均需携带该令牌。
+	AuthToken string
 	// Agent 是边缘探针身份与标签配置。
 	Agent config.AgentConfig
 }
@@ -85,24 +87,26 @@ func (s *Server) withHost(next http.HandlerFunc) http.HandlerFunc {
 func (s *Server) routes() {
 	base := strings.TrimSuffix(s.opts.BasePath, "/")
 
+	// /api/health 始终保持匿名可达，便于负载均衡与容器探活
 	s.mux.HandleFunc(base+"/api/health", s.withHost(s.handleHealth))
-	s.mux.HandleFunc(base+"/api/snapshot", s.withHost(s.handleSnapshot))
-	s.mux.HandleFunc(base+"/api/history", s.withHost(s.handleHistory))
-	s.mux.HandleFunc(base+"/api/events", s.withHost(s.handleEvents))
-	s.mux.HandleFunc(base+"/api/procs", s.withHost(s.handleProcs))
-	s.mux.HandleFunc(base+"/metrics", s.withHost(s.handleMetrics))
-	s.mux.HandleFunc(base+"/ws/stream", s.ws.ServeWS)
+
+	s.mux.Handle(base+"/api/snapshot", s.withAuth(s.withHost(s.handleSnapshot)))
+	s.mux.Handle(base+"/api/history", s.withAuth(s.withHost(s.handleHistory)))
+	s.mux.Handle(base+"/api/events", s.withAuth(s.withHost(s.handleEvents)))
+	s.mux.Handle(base+"/api/procs", s.withAuth(s.withHost(s.handleProcs)))
+	s.mux.Handle(base+"/metrics", s.withAuth(s.withHost(s.handleMetrics)))
+	s.mux.Handle(base+"/ws/stream", s.withAuth(http.HandlerFunc(s.ws.ServeWS)))
 	s.mux.HandleFunc(base+"/favicon.ico", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 
 	if base == "" {
-		s.mux.Handle("/", s.static)
+		s.mux.Handle("/", s.withAuth(s.static))
 	} else {
-		s.mux.Handle(base+"/", http.StripPrefix(base, s.static))
-		s.mux.HandleFunc(base, func(w http.ResponseWriter, r *http.Request) {
+		s.mux.Handle(base+"/", s.withAuth(http.StripPrefix(base, s.static)))
+		s.mux.Handle(base, s.withAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, base+"/", http.StatusFound)
-		})
+		})))
 	}
 }
 

@@ -24,6 +24,7 @@ type Sampler struct {
 	ring     *history.Ring
 	events   *history.EventStore
 	engine   *alerts.Engine
+	notifier alerts.Notifier
 
 	mu      sync.RWMutex
 	latest  *collector.Snapshot
@@ -51,6 +52,13 @@ func New(col collector.Collector, interval, persist time.Duration,
 		ring: ring, events: events, engine: engine,
 		subs: map[int]*Subscriber{},
 	}
+}
+
+// SetNotifier 设置告警事件外发通知器（可选）。
+func (s *Sampler) SetNotifier(n alerts.Notifier) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.notifier = n
 }
 
 // Run 启动采样循环，直到 ctx 被取消。
@@ -89,11 +97,19 @@ func (s *Sampler) Run(ctx context.Context) {
 
 			// 告警判定
 			events := s.engine.Update(snap, now)
-			for _, ev := range events {
-				s.events.Add(ev)
+			for i, ev := range events {
+				events[i] = s.events.Add(ev)
 			}
 			snap.Events = events
 			snap.ActiveAlerts = s.engine.Active(snap)
+			if len(events) > 0 {
+				s.mu.RLock()
+				notifier := s.notifier
+				s.mu.RUnlock()
+				if notifier != nil {
+					notifier.Notify(snap, events)
+				}
+			}
 
 			// 落盘（按需降频）
 			if s.ring != nil && now.Sub(lastPersist) >= s.persist {
