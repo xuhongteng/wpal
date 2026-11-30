@@ -500,6 +500,25 @@ body {
   font-weight: 400;
 }
 
+/* 列表折叠开关：平时隐藏，只有条目超过默认显示数时才出现 */
+.qf-more {
+  border: 0;
+  background: none;
+  padding: 0 2px;
+  font: inherit;
+  font-weight: 500;
+  color: var(--text-dim);
+  cursor: pointer;
+  opacity: 0.85;
+}
+.qf-more:hover {
+  opacity: 1;
+  text-decoration: underline;
+}
+.qf-more[hidden] {
+  display: none;
+}
+
 .quad-rows.rows {
   display: grid;
   grid-template-columns: repeat(2, 1fr);

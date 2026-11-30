@@ -182,6 +182,18 @@ func unescapeMount(s string) string {
 	return b.String()
 }
 
+// detectHostRoot 检查约定挂载路径是否存在真实宿主根目录（同时含 etc 与 usr 子目录），
+// 让容器挂载 `-v /:/host/root:ro` 时无需显式指定 --host-root 即可自动生效。
+func detectHostRoot(root string) string {
+	for _, sub := range []string{"etc", "usr"} {
+		fi, err := os.Stat(filepath.Join(root, sub))
+		if err != nil || !fi.IsDir() {
+			return ""
+		}
+	}
+	return root
+}
+
 // hostPath 把宿主路径映射到可 stat 的本地路径。
 func (c *linuxCollector) hostPath(p string) string {
 	if c.opts.HostRoot == "" {

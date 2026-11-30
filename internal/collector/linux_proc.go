@@ -16,15 +16,47 @@ type procTimes struct {
 	ticks float64 // utime + stime，单位 clock tick
 }
 
-// collectProcs 遍历 /proc 采集进程榜。
+// collectProcCounts 仅统计进程总数与线程总数，不构造进程榜明细。
 //
-// CPU% 的口径与 psutil 一致：(本次 utime+stime 增量 / clockTicks) / 墙钟增量 * 100，
-// 首次采样因为没有上一次值而恒为 0。
-func (c *linuxCollector) collectProcs(dt float64, totalMem float64) (byCPU, byMem []Proc, threads int) {
+// 供 Headless 探针模式使用：避免读取每个进程的 cmdline、属主用户名以及全局排序。
+func (c *linuxCollector) collectProcCounts() (procs, threads int) {
 	dir := c.procPath()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return []Proc{}, []Proc{}, 0
+		return 0, 0
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		if _, err := strconv.Atoi(e.Name()); err != nil {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, e.Name(), "stat"))
+		if err != nil {
+			continue
+		}
+		st, ok := parseProcStat(string(raw))
+		if !ok {
+			continue
+		}
+		procs++
+		threads += st.threads
+	}
+	return procs, threads
+}
+
+// collectProcs 遍历 /proc 采集进程榜（两阶段）。
+//
+// 第一阶段只读 /proc/<pid>/stat 计算 CPU% 与内存占比并截断到 Top-N；
+// 第二阶段仅对留下的 Top-N 补全用户名与 cmdline，避免在千级进程服务器上做大量无效系统调用。
+// CPU% 的口径与 psutil 一致：(本次 utime+stime 增量 / clockTicks) / 墙钟增量 * 100，
+// 首次采样因为没有上一次值而恒为 0。
+func (c *linuxCollector) collectProcs(dt float64, totalMem float64) (byCPU, byMem []Proc, procs, threads int) {
+	dir := c.procPath()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return []Proc{}, []Proc{}, 0, 0
 	}
 
 	rows := []Proc{}
@@ -47,6 +79,7 @@ func (c *linuxCollector) collectProcs(dt float64, totalMem float64) (byCPU, byMe
 			continue
 		}
 		cur[pid] = procTimes{ticks: st.utime + st.stime}
+		procs++
 		threads += st.threads
 
 		cpuPct := 0.0
@@ -64,13 +97,11 @@ func (c *linuxCollector) collectProcs(dt float64, totalMem float64) (byCPU, byMe
 		rows = append(rows, Proc{
 			PID:     pid,
 			Name:    st.name,
-			User:    c.username(pid),
 			Status:  st.state,
 			CPU:     cpuPct,
 			RSS:     rss,
 			MemPct:  memPct,
 			Threads: st.threads,
-			Cmd:     c.readCmdline(pid),
 		})
 	}
 	c.prevProc = cur
@@ -87,7 +118,32 @@ func (c *linuxCollector) collectProcs(dt float64, totalMem float64) (byCPU, byMe
 	if len(byMem) > n {
 		byMem = byMem[:n]
 	}
-	return byCPU, byMem, threads
+
+	// 第二阶段：仅为进入 Top-N 的进程读取用户名与完整命令行，并用局部缓存去重。
+	type procDetail struct {
+		user string
+		cmd  string
+	}
+	details := make(map[int]procDetail, len(byCPU)+len(byMem))
+	fillDetails := func(list []Proc) {
+		for i := range list {
+			pid := list[i].PID
+			d, ok := details[pid]
+			if !ok {
+				d = procDetail{
+					user: c.username(pid),
+					cmd:  c.readCmdline(pid),
+				}
+				details[pid] = d
+			}
+			list[i].User = d.user
+			list[i].Cmd = d.cmd
+		}
+	}
+	fillDetails(byCPU)
+	fillDetails(byMem)
+
+	return byCPU, byMem, procs, threads
 }
 
 type procStat struct {

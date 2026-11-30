@@ -35,11 +35,12 @@ type asset struct {
 // staticHandler 提供前端静态资源。
 //
 // 所有文件在启动时读入内存并 gzip 压缩：前端约 1.1 MB（其中 ECharts 占 1 MB），
-// 压缩后约 380 KB，直接省下约 700 KB 常驻内存；浏览器原生支持
-// Content-Encoding: gzip，传输和解压都在浏览器侧完成。
+// 压缩后约 380 KB，直接省下约 700 KB 常驻内存；
+// 对支持 gzip 的客户端直接下发压缩字节，对不支持的客户端（如原始 curl）按需解压。
 type staticHandler struct {
-	files   map[string]asset
-	buildID string
+	files     map[string]asset
+	buildID   string
+	indexBody []byte // 启动时已完成占位符替换并 gzip 压缩的首页缓存
 }
 
 // newStaticHandler 构造静态资源处理器。
@@ -64,6 +65,12 @@ func newStaticHandler(fsys fs.FS) *staticHandler {
 		return nil
 	})
 	h.buildID = buildID(h.files)
+	// 首页的 __BUILD__ 与 __VERSION__ 在运行期内恒定不变，启动时替换一次即可。
+	if a, ok := h.files["index.html"]; ok {
+		html := strings.ReplaceAll(string(decompress(a.body)), "__BUILD__", h.buildID)
+		html = strings.ReplaceAll(html, "__VERSION__", version.Get().Version)
+		h.indexBody = gzipBytes([]byte(html))
+	}
 	return h
 }
 
@@ -149,39 +156,49 @@ func (h *staticHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	for k, v := range noCache {
-		w.Header().Set(k, v)
-	}
-	w.Header().Set("Content-Type", a.contentType)
-	w.Header().Set("Content-Encoding", "gzip")
-	w.Header().Set("Vary", "Accept-Encoding")
-	w.Header().Set("Content-Length", itoa(len(a.body)))
-	_, _ = w.Write(a.body)
+	writeAsset(w, r, a.contentType, a.body)
 }
 
-// serveIndex 输出首页，并把 __BUILD__ 占位符替换成内容指纹。
-// 首页本身也压缩下发。
+// serveIndex 输出预先完成占位符替换的首页。
 func (h *staticHandler) serveIndex(w http.ResponseWriter, r *http.Request) {
-	a, ok := h.files["index.html"]
-	if !ok {
+	if len(h.indexBody) == 0 {
 		http.Error(w, "index.html not found", http.StatusInternalServerError)
 		return
 	}
-	html := strings.ReplaceAll(string(decompress(a.body)), "__BUILD__", h.buildID)
-	html = strings.ReplaceAll(html, "__VERSION__", version.Get().Version)
-	body := gzipBytes([]byte(html))
+	writeAsset(w, r, "text/html; charset=utf-8", h.indexBody)
+}
 
+// acceptsGzip 判断客户端请求头是否声明支持 gzip 压缩编码。
+func acceptsGzip(r *http.Request) bool {
+	ae := strings.ToLower(r.Header.Get("Accept-Encoding"))
+	for _, part := range strings.Split(ae, ",") {
+		enc := strings.TrimSpace(strings.SplitN(part, ";", 2)[0])
+		if enc == "gzip" {
+			return true
+		}
+	}
+	return false
+}
+
+// writeAsset 依据 Accept-Encoding 协商响应体，避免对未声明支持 gzip 的客户端返回压缩乱码。
+func writeAsset(w http.ResponseWriter, r *http.Request, contentType string, gzBody []byte) {
 	for k, v := range noCache {
 		w.Header().Set(k, v)
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Encoding", "gzip")
+	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Vary", "Accept-Encoding")
-	w.Header().Set("Content-Length", itoa(len(body)))
-	_, _ = w.Write(body)
+
+	payload := gzBody
+	if acceptsGzip(r) {
+		w.Header().Set("Content-Encoding", "gzip")
+	} else {
+		payload = decompress(gzBody)
+	}
+	w.Header().Set("Content-Length", itoa(len(payload)))
+	_, _ = w.Write(payload)
 }
 
-// decompress 用于取回原始文本（首页需要替换占位符后再压缩）。
+// decompress 用于取回原始文本（当客户端未接受 gzip 时使用）。
 func decompress(b []byte) []byte {
 	r, err := gzip.NewReader(bytes.NewReader(b))
 	if err != nil {

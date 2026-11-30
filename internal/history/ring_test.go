@@ -3,6 +3,7 @@ package history
 import (
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -185,4 +186,117 @@ func TestEventStore(t *testing.T) {
 	if e.Total() != 3 {
 		t.Errorf("总数应为 3，得到 %d", e.Total())
 	}
+}
+
+func TestRingMigratesWhenCapacityGrows(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "history.db")
+
+	r, err := Open(path, 8, 4)
+	if err != nil {
+		t.Fatalf("打开失败: %v", err)
+	}
+	base := time.Now().Unix() - 100
+	for i := 0; i < 12; i++ {
+		if err := r.Append(Sample{TS: base + int64(i), CPU: float32(i)}); err != nil {
+			t.Fatalf("追加失败: %v", err)
+		}
+	}
+	r.Close()
+
+	// 扩容至 16：应保留最近 8 条（4..11），文件体积扩展为 16 条的大小
+	r2, err := Open(path, 16, 4)
+	if err != nil {
+		t.Fatalf("扩容重开失败: %v", err)
+	}
+	defer r2.Close()
+
+	all, err := r2.Query(time.Unix(base, 0))
+	if err != nil {
+		t.Fatalf("查询失败: %v", err)
+	}
+	if len(all) != 8 || all[0].TS != base+4 || all[7].TS != base+11 {
+		t.Fatalf("扩容后记录不对: len=%d first=%+v", len(all), all)
+	}
+	if cnt, sz := r2.Stats(); cnt != 8 || sz != int64(headerSize+16*recordSize) {
+		t.Fatalf("扩容后 Stats 不对: cnt=%d sz=%d", cnt, sz)
+	}
+}
+
+func TestRingMigratesWhenCapacityShrinks(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "history.db")
+
+	r, err := Open(path, 16, 4)
+	if err != nil {
+		t.Fatalf("打开失败: %v", err)
+	}
+	base := time.Now().Unix() - 100
+	for i := 0; i < 12; i++ {
+		if err := r.Append(Sample{TS: base + int64(i), CPU: float32(i)}); err != nil {
+			t.Fatalf("追加失败: %v", err)
+		}
+	}
+	r.Close()
+
+	// 缩容至 6：应保留最近 6 条（6..11），且文件体积缩到 6 条的大小
+	r2, err := Open(path, 6, 4)
+	if err != nil {
+		t.Fatalf("缩容重开失败: %v", err)
+	}
+	defer r2.Close()
+
+	all, err := r2.Query(time.Unix(base, 0))
+	if err != nil {
+		t.Fatalf("查询失败: %v", err)
+	}
+	if len(all) != 6 || all[0].TS != base+6 || all[5].TS != base+11 {
+		t.Fatalf("缩容后记录不对: len=%d all=%+v", len(all), all)
+	}
+	if cnt, sz := r2.Stats(); cnt != 6 || sz != int64(headerSize+6*recordSize) {
+		t.Fatalf("缩容后 Stats 不对: cnt=%d sz=%d", cnt, sz)
+	}
+}
+
+func TestRingConcurrentAppendAndQuery(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "history.db")
+
+	r, err := Open(path, 128, 16)
+	if err != nil {
+		t.Fatalf("打开失败: %v", err)
+	}
+	defer r.Close()
+
+	base := time.Now().Unix() - 1000
+	var wg sync.WaitGroup
+
+	// 写协程
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 200; i++ {
+			if err := r.Append(Sample{TS: base + int64(i), CPU: float32(i % 100)}); err != nil {
+				t.Errorf("并发追加失败: %v", err)
+				return
+			}
+		}
+	}()
+
+	// 多个读协程同时走内存窗口和读盘降采样
+	for g := 0; g < 4; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 50; i++ {
+				if _, err := r.QueryDownsampled(time.Unix(base, 0), 30); err != nil {
+					t.Errorf("并发查询失败: %v", err)
+					return
+				}
+				r.Stats()
+			}
+		}()
+	}
+
+	wg.Wait()
 }

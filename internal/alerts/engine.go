@@ -4,10 +4,12 @@
 //
 //	正常 → 持续超阈 hold 秒 → firing(warning / critical)
 //	firing → 等级升级 → 立即再出一条 firing
+//	firing → 等级降级 → 持续稳定 recover 秒 → 再出一条 firing（防阈值震荡刷屏）
 //	firing → 持续回落 recover 秒 → resolved
 package alerts
 
 import (
+	"math"
 	"time"
 
 	"mon/internal/collector"
@@ -32,9 +34,10 @@ type Rule struct {
 }
 
 type ruleState struct {
-	active string // "" | "warning" | "critical"
-	since  time.Time
-	value  float64
+	active         string // "" | "warning" | "critical"
+	since          time.Time
+	downgradeSince time.Time
+	value          float64
 }
 
 // Engine 是告警引擎。
@@ -64,8 +67,9 @@ func (e *Engine) Update(snap *collector.Snapshot, now time.Time) []collector.Eve
 		target := levelFor(rule, value)
 
 		switch {
-		case target != "" && st.active == "":
+		case st.active == "" && target != "":
 			// 首次越过阈值：开始计时，持续 hold 秒后才真正触发
+			st.downgradeSince = time.Time{}
 			if st.since.IsZero() {
 				st.since = now
 			} else if now.Sub(st.since) >= rule.Hold {
@@ -73,13 +77,25 @@ func (e *Engine) Update(snap *collector.Snapshot, now time.Time) []collector.Eve
 				st.since = time.Time{}
 				events = append(events, e.newEvent(rule, value, target, "firing", snap, now))
 			}
-		case target != "" && st.active != "" && target != st.active:
-			// 等级变化（例如 warning 升级为 critical）立即出事件
+		case st.active != "" && alertSeverity(target) > alertSeverity(st.active):
+			// 等级升级（例如 warning 升级为 critical）立即出事件
 			st.active = target
 			st.since = time.Time{}
+			st.downgradeSince = time.Time{}
 			events = append(events, e.newEvent(rule, value, target, "firing", snap, now))
-		case target == "" && st.active != "":
-			// 回落：持续 recover 秒后判定为恢复
+		case st.active != "" && target != "" && alertSeverity(target) < alertSeverity(st.active):
+			// 等级降级（例如 critical 回落到 warning）：需持续稳定 recover 秒，避免临界点抖动刷屏
+			st.since = time.Time{}
+			if st.downgradeSince.IsZero() {
+				st.downgradeSince = now
+			} else if now.Sub(st.downgradeSince) >= rule.Recover {
+				st.active = target
+				st.downgradeSince = time.Time{}
+				events = append(events, e.newEvent(rule, value, target, "firing", snap, now))
+			}
+		case st.active != "" && target == "":
+			// 回落正常：持续 recover 秒后判定为恢复
+			st.downgradeSince = time.Time{}
 			if st.since.IsZero() {
 				st.since = now
 			} else if now.Sub(st.since) >= rule.Recover {
@@ -89,10 +105,22 @@ func (e *Engine) Update(snap *collector.Snapshot, now time.Time) []collector.Eve
 			}
 		default:
 			st.since = time.Time{}
+			st.downgradeSince = time.Time{}
 		}
 		st.value = value
 	}
 	return events
+}
+
+func alertSeverity(level string) int {
+	switch level {
+	case "critical":
+		return 2
+	case "warning":
+		return 1
+	default:
+		return 0
+	}
 }
 
 func levelFor(rule Rule, value float64) string {
@@ -154,4 +182,4 @@ func (e *Engine) Active(snap *collector.Snapshot) []collector.ActiveAlert {
 	return out
 }
 
-func round2(v float64) float64 { return float64(int64(v*100+0.5)) / 100 }
+func round2(v float64) float64 { return math.Round(v*100) / 100 }

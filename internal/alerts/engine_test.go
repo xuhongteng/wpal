@@ -60,6 +60,49 @@ func TestEngineEscalatesToCritical(t *testing.T) {
 	}
 }
 
+func TestEngineDowngradeRequiresRecover(t *testing.T) {
+	e := New(DefaultRules())
+	now := time.Unix(1000, 0)
+
+	// 直接触发 critical（hold=30s, recover=20s）
+	e.Update(snap(95), now)
+	evs := e.Update(snap(95), now.Add(31*time.Second))
+	if len(evs) != 1 || evs[0].Level != "critical" {
+		t.Fatalf("应触发 critical，得到 %+v", evs)
+	}
+
+	// 回落到 warning，未满 recover（10s < 20s），不应降级也不发事件
+	if evs := e.Update(snap(90), now.Add(40*time.Second)); len(evs) != 0 {
+		t.Fatalf("开始降级计时不应产生事件，得到 %+v", evs)
+	}
+	if evs := e.Update(snap(90), now.Add(50*time.Second)); len(evs) != 0 {
+		t.Fatalf("未满 recover 不应降级，得到 %+v", evs)
+	}
+
+	// 中途再度回到 critical，应重置降级计时且不刷屏
+	if evs := e.Update(snap(94), now.Add(52*time.Second)); len(evs) != 0 {
+		t.Fatalf("仍在 critical 状态不应重复发事件，得到 %+v", evs)
+	}
+
+	// 重新回落到 warning，10s 内仍不降级
+	if evs := e.Update(snap(90), now.Add(55*time.Second)); len(evs) != 0 {
+		t.Fatalf("重新开始降级计时不应产生事件，得到 %+v", evs)
+	}
+	if evs := e.Update(snap(90), now.Add(65*time.Second)); len(evs) != 0 {
+		t.Fatalf("重置后未满 recover 不应降级，得到 %+v", evs)
+	}
+
+	// 持续满 recover（20s）后应降级为 warning 并发出事件
+	evs = e.Update(snap(90), now.Add(76*time.Second))
+	if len(evs) != 1 || evs[0].Level != "warning" || evs[0].Status != "firing" {
+		t.Fatalf("满 recover 后应降级为 warning，得到 %+v", evs)
+	}
+	active := e.Active(snap(90))
+	if len(active) != 1 || active[0].Level != "warning" {
+		t.Fatalf("活动告警应更新为 warning，得到 %+v", active)
+	}
+}
+
 func TestEngineResolvesAfterRecover(t *testing.T) {
 	e := New(DefaultRules())
 	now := time.Unix(1000, 0)

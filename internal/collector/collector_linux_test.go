@@ -3,7 +3,10 @@
 package collector
 
 import (
+	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -125,5 +128,136 @@ func TestUnescapeMount(t *testing.T) {
 		if got := unescapeMount(in); got != want {
 			t.Errorf("unescapeMount(%q) = %q，期望 %q", in, got, want)
 		}
+	}
+}
+
+func TestCollectIfacesFirstSampleZeroRate(t *testing.T) {
+	procDir := t.TempDir()
+	netDir := filepath.Join(procDir, "net")
+	if err := os.MkdirAll(netDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MON_PROC_ROOT", procDir)
+
+	writeNetDev := func(rxBytes, rxPkts, txBytes, txPkts uint64) {
+		content := fmt.Sprintf(
+			"Inter-|   Receive                                                |  Transmit\n"+
+				" face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n"+
+				"  eth0: %d %d 1 2 0 0 0 0 %d %d 3 4 0 0 0 0\n",
+			rxBytes, rxPkts, txBytes, txPkts,
+		)
+		if err := os.WriteFile(filepath.Join(netDir, "dev"), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	c := &linuxCollector{
+		prevNet: map[string]netCounter{},
+	}
+
+	// 首次采样有很大的历史累计值，但速率必须为 0，不能产生尖刺
+	writeNetDev(1000000000, 1000000, 2000000000, 2000000)
+	first := c.collectIfaces(1.0)
+	if len(first) != 1 {
+		t.Fatalf("期望 1 张网卡，得到 %d", len(first))
+	}
+	if first[0].RxBPS != 0 || first[0].TxBPS != 0 || first[0].RxPPS != 0 || first[0].TxPPS != 0 {
+		t.Fatalf("首次采样速率应全为 0，得到 %+v", first[0])
+	}
+	if first[0].RxTotal != 1000000000 || first[0].ErrIn != 1 || first[0].DropOut != 4 {
+		t.Fatalf("首次采样累计计数与错误丢包字段不正确: %+v", first[0])
+	}
+
+	// 第二次采样应正确按增量计算速率
+	writeNetDev(1000002000, 1000010, 2000004000, 2000020)
+	second := c.collectIfaces(2.0)
+	if len(second) != 1 {
+		t.Fatalf("期望 1 张网卡，得到 %d", len(second))
+	}
+	if second[0].RxBPS != 1000 || second[0].TxBPS != 2000 || second[0].RxPPS != 5 || second[0].TxPPS != 10 {
+		t.Fatalf("第二次采样速率不对: %+v", second[0])
+	}
+}
+
+func TestCollectProcsTwoPhaseAndSkipDetails(t *testing.T) {
+	procDir := t.TempDir()
+	t.Setenv("MON_PROC_ROOT", procDir)
+
+	writeProc := func(pid int, comm string, utime, stime, threads, rss int, cmdline string) {
+		pdir := filepath.Join(procDir, fmt.Sprintf("%d", pid))
+		if err := os.MkdirAll(pdir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		stat := fmt.Sprintf("%d (%s) S 1 %d %d 0 -1 4194560 0 0 0 0 %d %d 0 0 20 0 %d 0 1000 0 %d 0",
+			pid, comm, pid, pid, utime, stime, threads, rss)
+		if err := os.WriteFile(filepath.Join(pdir, "stat"), []byte(stat), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if cmdline != "" {
+			if err := os.WriteFile(filepath.Join(pdir, "cmdline"), []byte(cmdline), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	writeProc(101, "alpha", 100, 50, 3, 500, "/usr/bin/alpha\x00--flag")
+	writeProc(102, "beta", 200, 100, 4, 2000, "/usr/bin/beta\x00--serve")
+	writeProc(103, "gamma", 10, 5, 2, 100, "/usr/bin/gamma")
+
+	c := &linuxCollector{
+		opts:     Options{TopProcesses: 1},
+		prevProc: map[int]procTimes{},
+		uidNames: map[int]string{},
+		pageSize: 4096,
+	}
+
+	// 第一次采集预热 prevProc
+	_, _, procs, threads := c.collectProcs(1.0, 1024*1024*100)
+	if procs != 3 || threads != 9 {
+		t.Fatalf("期望 procs=3 threads=9，得到 procs=%d threads=%d", procs, threads)
+	}
+
+	// 仅让 101 消耗大量 CPU，102 维持高 RSS
+	writeProc(101, "alpha", 250, 50, 3, 500, "/usr/bin/alpha\x00--flag")
+	writeProc(102, "beta", 200, 100, 4, 2000, "/usr/bin/beta\x00--serve")
+	writeProc(103, "gamma", 10, 5, 2, 100, "/usr/bin/gamma")
+
+	byCPU, byMem, procs, threads := c.collectProcs(1.0, 1024*1024*100)
+	if procs != 3 || threads != 9 {
+		t.Fatalf("期望 procs=3 threads=9，得到 procs=%d threads=%d", procs, threads)
+	}
+	if len(byCPU) != 1 || byCPU[0].PID != 101 || byCPU[0].Cmd != "/usr/bin/alpha --flag" {
+		t.Fatalf("CPU Top-1 不对: %+v", byCPU)
+	}
+	if len(byMem) != 1 || byMem[0].PID != 102 || byMem[0].Cmd != "/usr/bin/beta --serve" {
+		t.Fatalf("Mem Top-1 不对: %+v", byMem)
+	}
+
+	// SkipProcessDetails 模式下只统计总数
+	pCount, tCount := c.collectProcCounts()
+	if pCount != 3 || tCount != 9 {
+		t.Fatalf("collectProcCounts 期望 3/9，得到 %d/%d", pCount, tCount)
+	}
+}
+
+func TestDetectHostRoot(t *testing.T) {
+	validRoot := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(validRoot, "etc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(validRoot, "usr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := detectHostRoot(validRoot); got != validRoot {
+		t.Errorf("有效宿主根目录应返回 %q，得到 %q", validRoot, got)
+	}
+
+	emptyRoot := t.TempDir()
+	if got := detectHostRoot(emptyRoot); got != "" {
+		t.Errorf("空目录不应被识别为宿主根目录，得到 %q", got)
+	}
+
+	if got := detectHostRoot(filepath.Join(t.TempDir(), "missing")); got != "" {
+		t.Errorf("不存在的目录应返回空，得到 %q", got)
 	}
 }

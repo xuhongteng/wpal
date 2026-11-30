@@ -15,18 +15,18 @@ import (
 //
 // 设计原则：
 //  1. 零第三方依赖：不引入重量级 Prometheus SDK，纯依靠 bytes.Buffer 与 strconv 实现；
-//  2. 极低内存开销：单次全量指标导出在微秒级完成，内存分配仅数十 KB；
-//  3. 命名契约严格对齐官方 Prometheus node_exporter，便于直接复用社区已有 Grafana 看板。
+//  2. 严格按 metric family 分组输出：每个指标族先输出 HELP/TYPE，再连续输出全部样本行，绝不交错；
+//  3. 命名契约对齐官方 Prometheus node_exporter，并导出服务器排障所需的细分指标。
 func formatPrometheusMetrics(snap *collector.Snapshot, cfg config.AgentConfig) []byte {
 	if snap == nil {
 		return []byte("# wpal: no snapshot available yet\n")
 	}
 
 	var buf bytes.Buffer
-	buf.Grow(4096)
+	buf.Grow(8192)
 
-	// 构建全局固定标签：node_id、cluster 以及用户配置的 labels
-	globalLabels := make(map[string]string)
+	// 构建全局固定标签：instance、cluster 以及用户配置的自定义标签
+	globalLabels := make(map[string]string, len(cfg.Labels)+2)
 	for k, v := range cfg.Labels {
 		globalLabels[k] = v
 	}
@@ -35,31 +35,18 @@ func formatPrometheusMetrics(snap *collector.Snapshot, cfg config.AgentConfig) [
 	}
 	nodeID := cfg.NodeID
 	if nodeID == "" {
+		nodeID = snap.Host.NodeID
+	}
+	if nodeID == "" {
 		nodeID = snap.Host.Hostname
 	}
 	if nodeID != "" {
 		globalLabels["instance"] = nodeID
 	}
 
-	// 辅助格式化函数
 	writeMetric := func(name, help, mtype string, val float64, extraLabels map[string]string) {
-		buf.WriteString("# HELP ")
-		buf.WriteString(name)
-		buf.WriteByte(' ')
-		buf.WriteString(help)
-		buf.WriteByte('\n')
-
-		buf.WriteString("# TYPE ")
-		buf.WriteString(name)
-		buf.WriteByte(' ')
-		buf.WriteString(mtype)
-		buf.WriteByte('\n')
-
-		buf.WriteString(name)
-		writeLabels(&buf, globalLabels, extraLabels)
-		buf.WriteByte(' ')
-		buf.WriteString(strconv.FormatFloat(val, 'f', -1, 64))
-		buf.WriteByte('\n')
+		writeHeader(&buf, name, help, mtype)
+		writeSample(&buf, name, globalLabels, extraLabels, strconv.FormatFloat(val, 'f', -1, 64))
 	}
 
 	// 1. 节点与版本元信息
@@ -74,24 +61,37 @@ func formatPrometheusMetrics(snap *collector.Snapshot, cfg config.AgentConfig) [
 
 	if snap.Host.Uptime > 0 {
 		writeMetric("node_boot_time_seconds", "Node boot time in seconds since epoch", "gauge", snap.Host.BootTime, nil)
-		writeMetric("wpal_uptime_seconds", "Number of seconds since host booted", "counter", snap.Host.Uptime, nil)
+		writeMetric("wpal_uptime_seconds", "Number of seconds since host booted", "gauge", snap.Host.Uptime, nil)
 	}
 
-	// 2. CPU 负载与核心利用率
+	// 2. CPU 负载、模式分解与核心利用率
 	writeMetric("wpal_cpu_usage_ratio", "Total CPU usage ratio (0.0 - 1.0)", "gauge", snap.CPU.Total/100.0, nil)
+	writeMetric("wpal_cpu_cores", "Total logical CPU cores", "gauge", float64(snap.CPU.Cores), nil)
+	writeMetric("wpal_cpu_ctx_switches_per_second", "Context switches per second", "gauge", snap.CPU.CtxSwitchRate, nil)
 	writeMetric("node_load1", "1 minute load average", "gauge", snap.CPU.Load1, nil)
 	writeMetric("node_load5", "5 minute load average", "gauge", snap.CPU.Load5, nil)
 	writeMetric("node_load15", "15 minute load average", "gauge", snap.CPU.Load15, nil)
 
+	writeHeader(&buf, "wpal_cpu_mode_ratio", "CPU time ratio by mode (0.0 - 1.0)", "gauge")
+	for _, mode := range []struct {
+		name string
+		val  float64
+	}{
+		{"user", snap.CPU.Breakdown.User},
+		{"system", snap.CPU.Breakdown.System},
+		{"iowait", snap.CPU.Breakdown.Iowait},
+		{"steal", snap.CPU.Breakdown.Steal},
+		{"idle", snap.CPU.Breakdown.Idle},
+	} {
+		writeSample(&buf, "wpal_cpu_mode_ratio", globalLabels, map[string]string{"mode": mode.name},
+			strconv.FormatFloat(mode.val/100.0, 'f', 4, 64))
+	}
+
 	if len(snap.CPU.PerCore) > 0 {
-		buf.WriteString("# HELP wpal_cpu_core_usage_ratio Per-core CPU usage ratio (0.0 - 1.0)\n")
-		buf.WriteString("# TYPE wpal_cpu_core_usage_ratio gauge\n")
+		writeHeader(&buf, "wpal_cpu_core_usage_ratio", "Per-core CPU usage ratio (0.0 - 1.0)", "gauge")
 		for i, c := range snap.CPU.PerCore {
-			buf.WriteString("wpal_cpu_core_usage_ratio")
-			writeLabels(&buf, globalLabels, map[string]string{"cpu": strconv.Itoa(i)})
-			buf.WriteByte(' ')
-			buf.WriteString(strconv.FormatFloat(c.Busy/100.0, 'f', 4, 64))
-			buf.WriteByte('\n')
+			writeSample(&buf, "wpal_cpu_core_usage_ratio", globalLabels, map[string]string{"cpu": strconv.Itoa(i)},
+				strconv.FormatFloat(c.Busy/100.0, 'f', 4, 64))
 		}
 	}
 
@@ -100,6 +100,8 @@ func formatPrometheusMetrics(snap *collector.Snapshot, cfg config.AgentConfig) [
 	writeMetric("node_memory_MemUsed_bytes", "Used memory in bytes", "gauge", snap.Mem.Used, nil)
 	writeMetric("node_memory_MemAvailable_bytes", "Available memory in bytes", "gauge", snap.Mem.Available, nil)
 	writeMetric("node_memory_MemFree_bytes", "Free memory in bytes", "gauge", snap.Mem.Free, nil)
+	writeMetric("node_memory_Cached_bytes", "Page cache memory in bytes", "gauge", snap.Mem.Cached, nil)
+	writeMetric("node_memory_Buffers_bytes", "Block device buffers memory in bytes", "gauge", snap.Mem.Buffers, nil)
 	writeMetric("wpal_memory_usage_ratio", "Memory usage ratio (0.0 - 1.0)", "gauge", snap.Mem.Percent/100.0, nil)
 
 	if snap.Mem.SwapTotal > 0 {
@@ -108,111 +110,205 @@ func formatPrometheusMetrics(snap *collector.Snapshot, cfg config.AgentConfig) [
 		writeMetric("node_memory_SwapFree_bytes", "Free swap in bytes", "gauge", snap.Mem.SwapFree, nil)
 	}
 
-	// 4. 磁盘挂载点容量与 Inode
+	// 4. 磁盘挂载点容量与 Inode（每个指标族独立循环，避免样本交错导致严格解析器报错）
 	if len(snap.Disk.Partitions) > 0 {
-		buf.WriteString("# HELP node_filesystem_size_bytes Filesystem size in bytes\n")
-		buf.WriteString("# TYPE node_filesystem_size_bytes gauge\n")
-		buf.WriteString("# HELP node_filesystem_free_bytes Filesystem free space in bytes\n")
-		buf.WriteString("# TYPE node_filesystem_free_bytes gauge\n")
-		buf.WriteString("# HELP node_filesystem_usage_ratio Filesystem usage ratio (0.0 - 1.0)\n")
-		buf.WriteString("# TYPE node_filesystem_usage_ratio gauge\n")
-
-		for _, p := range snap.Disk.Partitions {
-			labels := map[string]string{
-				"device": p.Device,
-				"mount":  p.Mount,
-				"fstype": p.Fstype,
+		partLabels := func(p collector.Partition) map[string]string {
+			return map[string]string{
+				"device":     p.Device,
+				"mountpoint": p.Mount,
+				"fstype":     p.Fstype,
 			}
-			buf.WriteString("node_filesystem_size_bytes")
-			writeLabels(&buf, globalLabels, labels)
-			buf.WriteByte(' ')
-			buf.WriteString(strconv.FormatUint(p.Total, 10))
-			buf.WriteByte('\n')
+		}
 
-			buf.WriteString("node_filesystem_free_bytes")
-			writeLabels(&buf, globalLabels, labels)
-			buf.WriteByte(' ')
-			buf.WriteString(strconv.FormatUint(p.Free, 10))
-			buf.WriteByte('\n')
+		writeHeader(&buf, "node_filesystem_size_bytes", "Filesystem size in bytes", "gauge")
+		for _, p := range snap.Disk.Partitions {
+			writeSample(&buf, "node_filesystem_size_bytes", globalLabels, partLabels(p), strconv.FormatUint(p.Total, 10))
+		}
 
-			buf.WriteString("node_filesystem_usage_ratio")
-			writeLabels(&buf, globalLabels, labels)
-			buf.WriteByte(' ')
-			buf.WriteString(strconv.FormatFloat(p.Percent/100.0, 'f', 4, 64))
-			buf.WriteByte('\n')
+		writeHeader(&buf, "node_filesystem_free_bytes", "Filesystem free space in bytes", "gauge")
+		for _, p := range snap.Disk.Partitions {
+			writeSample(&buf, "node_filesystem_free_bytes", globalLabels, partLabels(p), strconv.FormatUint(p.Free, 10))
+		}
+
+		writeHeader(&buf, "node_filesystem_avail_bytes", "Filesystem space available to non-root users in bytes", "gauge")
+		for _, p := range snap.Disk.Partitions {
+			writeSample(&buf, "node_filesystem_avail_bytes", globalLabels, partLabels(p), strconv.FormatUint(p.Free, 10))
+		}
+
+		writeHeader(&buf, "node_filesystem_usage_ratio", "Filesystem usage ratio (0.0 - 1.0)", "gauge")
+		for _, p := range snap.Disk.Partitions {
+			writeSample(&buf, "node_filesystem_usage_ratio", globalLabels, partLabels(p),
+				strconv.FormatFloat(p.Percent/100.0, 'f', 4, 64))
+		}
+
+		var inodeParts []collector.Partition
+		for _, p := range snap.Disk.Partitions {
+			if p.InodeTotal > 0 {
+				inodeParts = append(inodeParts, p)
+			}
+		}
+		if len(inodeParts) > 0 {
+			writeHeader(&buf, "node_filesystem_files", "Filesystem total file nodes", "gauge")
+			for _, p := range inodeParts {
+				writeSample(&buf, "node_filesystem_files", globalLabels, partLabels(p), strconv.FormatUint(p.InodeTotal, 10))
+			}
+
+			writeHeader(&buf, "node_filesystem_files_free", "Filesystem free file nodes", "gauge")
+			for _, p := range inodeParts {
+				writeSample(&buf, "node_filesystem_files_free", globalLabels, partLabels(p), strconv.FormatUint(p.InodeFree, 10))
+			}
+
+			writeHeader(&buf, "wpal_filesystem_inode_usage_ratio", "Filesystem inode usage ratio (0.0 - 1.0)", "gauge")
+			for _, p := range inodeParts {
+				writeSample(&buf, "wpal_filesystem_inode_usage_ratio", globalLabels, partLabels(p),
+					strconv.FormatFloat(p.InodePercent/100.0, 'f', 4, 64))
+			}
 		}
 	}
 
-	// 5. 磁盘设备 I/O 速率
+	// 5. 磁盘设备 I/O 速率、IOPS 与繁忙度
 	if len(snap.Disk.IO) > 0 {
-		buf.WriteString("# HELP node_disk_read_bytes_per_second Disk read throughput in bytes/s\n")
-		buf.WriteString("# TYPE node_disk_read_bytes_per_second gauge\n")
-		buf.WriteString("# HELP node_disk_written_bytes_per_second Disk write throughput in bytes/s\n")
-		buf.WriteString("# TYPE node_disk_written_bytes_per_second gauge\n")
-
+		writeHeader(&buf, "node_disk_read_bytes_per_second", "Disk read throughput in bytes/s", "gauge")
 		for _, d := range snap.Disk.IO {
-			labels := map[string]string{"device": d.Name}
-			buf.WriteString("node_disk_read_bytes_per_second")
-			writeLabels(&buf, globalLabels, labels)
-			buf.WriteByte(' ')
-			buf.WriteString(strconv.FormatFloat(d.ReadBPS, 'f', 2, 64))
-			buf.WriteByte('\n')
+			writeSample(&buf, "node_disk_read_bytes_per_second", globalLabels, map[string]string{"device": d.Name},
+				strconv.FormatFloat(d.ReadBPS, 'f', 2, 64))
+		}
 
-			buf.WriteString("node_disk_written_bytes_per_second")
-			writeLabels(&buf, globalLabels, labels)
-			buf.WriteByte(' ')
-			buf.WriteString(strconv.FormatFloat(d.WriteBPS, 'f', 2, 64))
-			buf.WriteByte('\n')
+		writeHeader(&buf, "node_disk_written_bytes_per_second", "Disk write throughput in bytes/s", "gauge")
+		for _, d := range snap.Disk.IO {
+			writeSample(&buf, "node_disk_written_bytes_per_second", globalLabels, map[string]string{"device": d.Name},
+				strconv.FormatFloat(d.WriteBPS, 'f', 2, 64))
+		}
+
+		writeHeader(&buf, "node_disk_reads_per_second", "Disk read operations per second", "gauge")
+		for _, d := range snap.Disk.IO {
+			writeSample(&buf, "node_disk_reads_per_second", globalLabels, map[string]string{"device": d.Name},
+				strconv.FormatFloat(d.ReadIOPS, 'f', 2, 64))
+		}
+
+		writeHeader(&buf, "node_disk_writes_per_second", "Disk write operations per second", "gauge")
+		for _, d := range snap.Disk.IO {
+			writeSample(&buf, "node_disk_writes_per_second", globalLabels, map[string]string{"device": d.Name},
+				strconv.FormatFloat(d.WriteIOPS, 'f', 2, 64))
+		}
+
+		writeHeader(&buf, "wpal_disk_busy_ratio", "Disk device busy ratio (0.0 - 1.0)", "gauge")
+		for _, d := range snap.Disk.IO {
+			writeSample(&buf, "wpal_disk_busy_ratio", globalLabels, map[string]string{"device": d.Name},
+				strconv.FormatFloat(d.Busy/100.0, 'f', 4, 64))
 		}
 	}
 
-	// 6. 网络接口累计与瞬时吞吐
+	// 6. 网络接口流量、错误丢包与 TCP 状态分布
 	if len(snap.Net.Interfaces) > 0 {
-		buf.WriteString("# HELP node_network_receive_bytes_total Total received network traffic in bytes\n")
-		buf.WriteString("# TYPE node_network_receive_bytes_total counter\n")
-		buf.WriteString("# HELP node_network_transmit_bytes_total Total transmitted network traffic in bytes\n")
-		buf.WriteString("# TYPE node_network_transmit_bytes_total counter\n")
-		buf.WriteString("# HELP wpal_network_receive_bytes_per_second Network receive speed in bytes/s\n")
-		buf.WriteString("# TYPE wpal_network_receive_bytes_per_second gauge\n")
-		buf.WriteString("# HELP wpal_network_transmit_bytes_per_second Network transmit speed in bytes/s\n")
-		buf.WriteString("# TYPE wpal_network_transmit_bytes_per_second gauge\n")
-
-		for _, iface := range snap.Net.Interfaces {
-			labels := map[string]string{
+		ifaceLabels := func(iface collector.Iface) map[string]string {
+			return map[string]string{
 				"device":  iface.Name,
 				"virtual": strconv.FormatBool(iface.Virtual),
 			}
-			buf.WriteString("node_network_receive_bytes_total")
-			writeLabels(&buf, globalLabels, labels)
-			buf.WriteByte(' ')
-			buf.WriteString(strconv.FormatUint(iface.RxTotal, 10))
-			buf.WriteByte('\n')
+		}
 
-			buf.WriteString("node_network_transmit_bytes_total")
-			writeLabels(&buf, globalLabels, labels)
-			buf.WriteByte(' ')
-			buf.WriteString(strconv.FormatUint(iface.TxTotal, 10))
-			buf.WriteByte('\n')
+		writeHeader(&buf, "node_network_receive_bytes_total", "Total received network traffic in bytes", "counter")
+		for _, iface := range snap.Net.Interfaces {
+			writeSample(&buf, "node_network_receive_bytes_total", globalLabels, ifaceLabels(iface), strconv.FormatUint(iface.RxTotal, 10))
+		}
 
-			buf.WriteString("wpal_network_receive_bytes_per_second")
-			writeLabels(&buf, globalLabels, labels)
-			buf.WriteByte(' ')
-			buf.WriteString(strconv.FormatFloat(iface.RxBPS, 'f', 2, 64))
-			buf.WriteByte('\n')
+		writeHeader(&buf, "node_network_transmit_bytes_total", "Total transmitted network traffic in bytes", "counter")
+		for _, iface := range snap.Net.Interfaces {
+			writeSample(&buf, "node_network_transmit_bytes_total", globalLabels, ifaceLabels(iface), strconv.FormatUint(iface.TxTotal, 10))
+		}
 
-			buf.WriteString("wpal_network_transmit_bytes_per_second")
-			writeLabels(&buf, globalLabels, labels)
-			buf.WriteByte(' ')
-			buf.WriteString(strconv.FormatFloat(iface.TxBPS, 'f', 2, 64))
-			buf.WriteByte('\n')
+		writeHeader(&buf, "node_network_receive_errs_total", "Total network receive errors", "counter")
+		for _, iface := range snap.Net.Interfaces {
+			writeSample(&buf, "node_network_receive_errs_total", globalLabels, ifaceLabels(iface), strconv.FormatUint(iface.ErrIn, 10))
+		}
+
+		writeHeader(&buf, "node_network_transmit_errs_total", "Total network transmit errors", "counter")
+		for _, iface := range snap.Net.Interfaces {
+			writeSample(&buf, "node_network_transmit_errs_total", globalLabels, ifaceLabels(iface), strconv.FormatUint(iface.ErrOut, 10))
+		}
+
+		writeHeader(&buf, "node_network_receive_drop_total", "Total received network packets dropped", "counter")
+		for _, iface := range snap.Net.Interfaces {
+			writeSample(&buf, "node_network_receive_drop_total", globalLabels, ifaceLabels(iface), strconv.FormatUint(iface.DropIn, 10))
+		}
+
+		writeHeader(&buf, "node_network_transmit_drop_total", "Total transmitted network packets dropped", "counter")
+		for _, iface := range snap.Net.Interfaces {
+			writeSample(&buf, "node_network_transmit_drop_total", globalLabels, ifaceLabels(iface), strconv.FormatUint(iface.DropOut, 10))
+		}
+
+		writeHeader(&buf, "wpal_network_receive_bytes_per_second", "Network receive speed in bytes/s", "gauge")
+		for _, iface := range snap.Net.Interfaces {
+			writeSample(&buf, "wpal_network_receive_bytes_per_second", globalLabels, ifaceLabels(iface),
+				strconv.FormatFloat(iface.RxBPS, 'f', 2, 64))
+		}
+
+		writeHeader(&buf, "wpal_network_transmit_bytes_per_second", "Network transmit speed in bytes/s", "gauge")
+		for _, iface := range snap.Net.Interfaces {
+			writeSample(&buf, "wpal_network_transmit_bytes_per_second", globalLabels, ifaceLabels(iface),
+				strconv.FormatFloat(iface.TxBPS, 'f', 2, 64))
 		}
 	}
 
-	// 7. 系统级进程与线程数
+	writeMetric("wpal_net_tcp_connections_total", "Total number of TCP sockets", "gauge", float64(snap.Net.TCPTotal), nil)
+	if len(snap.Net.TCP) > 0 {
+		states := make([]string, 0, len(snap.Net.TCP))
+		for st := range snap.Net.TCP {
+			states = append(states, st)
+		}
+		sort.Strings(states)
+
+		writeHeader(&buf, "wpal_net_tcp_connections", "Number of TCP sockets by state", "gauge")
+		for _, st := range states {
+			writeSample(&buf, "wpal_net_tcp_connections", globalLabels, map[string]string{"state": st},
+				strconv.Itoa(snap.Net.TCP[st]))
+		}
+	}
+
+	// 7. 系统级进程、线程与句柄指标
 	writeMetric("wpal_system_processes", "Total number of processes", "gauge", float64(snap.Sys.Procs), nil)
 	writeMetric("wpal_system_threads", "Total number of threads", "gauge", float64(snap.Sys.Threads), nil)
+	writeMetric("wpal_system_procs_running", "Number of runnable processes", "gauge", float64(snap.Sys.ProcsRunning), nil)
+	writeMetric("wpal_system_procs_blocked", "Number of processes blocked waiting for I/O", "gauge", float64(snap.Sys.ProcsBlocked), nil)
+	writeMetric("wpal_system_fd_used", "Number of allocated file descriptors", "gauge", float64(snap.Sys.FDUsed), nil)
+	writeMetric("wpal_system_fd_max", "Maximum number of file descriptors", "gauge", float64(snap.Sys.FDMax), nil)
+
+	// 8. 活跃告警状态
+	writeMetric("wpal_active_alerts", "Number of currently firing alerts", "gauge", float64(len(snap.ActiveAlerts)), nil)
+	if len(snap.ActiveAlerts) > 0 {
+		writeHeader(&buf, "wpal_alert_active", "Currently firing alert status (1 = active)", "gauge")
+		for _, a := range snap.ActiveAlerts {
+			writeSample(&buf, "wpal_alert_active", globalLabels, map[string]string{
+				"key":   a.Key,
+				"level": a.Level,
+			}, "1")
+		}
+	}
 
 	return buf.Bytes()
+}
+
+func writeHeader(buf *bytes.Buffer, name, help, mtype string) {
+	buf.WriteString("# HELP ")
+	buf.WriteString(name)
+	buf.WriteByte(' ')
+	buf.WriteString(help)
+	buf.WriteByte('\n')
+
+	buf.WriteString("# TYPE ")
+	buf.WriteString(name)
+	buf.WriteByte(' ')
+	buf.WriteString(mtype)
+	buf.WriteByte('\n')
+}
+
+func writeSample(buf *bytes.Buffer, name string, global, extra map[string]string, val string) {
+	buf.WriteString(name)
+	writeLabels(buf, global, extra)
+	buf.WriteByte(' ')
+	buf.WriteString(val)
+	buf.WriteByte('\n')
 }
 
 // writeLabels 将多个 map 的标签合并并按键名升序格式化输出为 {k1="v1",k2="v2"}

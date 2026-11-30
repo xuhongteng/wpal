@@ -63,13 +63,21 @@ func (c *linuxCollector) collectIfaces(dt float64) []Iface {
 		if virtual && !c.opts.IncludeVirtualNics {
 			continue
 		}
-		p := c.prevNet[name]
+		p, ok := c.prevNet[name]
+		// 首次采样缺少上一次计数器，速率直接置 0，避免拿开机累计流量除以 dt 产生 TB/s 级尖刺。
+		var rxBPS, txBPS, rxPPS, txPPS float64
+		if ok {
+			rxBPS = max0(float64(int64(c2.rxBytes)-int64(p.rxBytes)) / dt)
+			txBPS = max0(float64(int64(c2.txBytes)-int64(p.txBytes)) / dt)
+			rxPPS = max0(float64(int64(c2.rxPackets)-int64(p.rxPackets)) / dt)
+			txPPS = max0(float64(int64(c2.txPackets)-int64(p.txPackets)) / dt)
+		}
 		out = append(out, Iface{
 			Name:    name,
-			RxBPS:   max0(float64(int64(c2.rxBytes)-int64(p.rxBytes)) / dt),
-			TxBPS:   max0(float64(int64(c2.txBytes)-int64(p.txBytes)) / dt),
-			RxPPS:   max0(float64(int64(c2.rxPackets)-int64(p.rxPackets)) / dt),
-			TxPPS:   max0(float64(int64(c2.txPackets)-int64(p.txPackets)) / dt),
+			RxBPS:   rxBPS,
+			TxBPS:   txBPS,
+			RxPPS:   rxPPS,
+			TxPPS:   txPPS,
 			RxTotal: c2.rxBytes,
 			TxTotal: c2.txBytes,
 			ErrIn:   c2.errIn,

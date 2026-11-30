@@ -9,8 +9,8 @@ import (
 	"mon/internal/config"
 )
 
-func TestFormatPrometheusMetrics(t *testing.T) {
-	snap := &collector.Snapshot{
+func fullTestSnapshot() *collector.Snapshot {
+	return &collector.Snapshot{
 		TS: float64(time.Now().Unix()),
 		Host: collector.Host{
 			Hostname: "node-c2-01",
@@ -19,7 +19,17 @@ func TestFormatPrometheusMetrics(t *testing.T) {
 		},
 		CPU: collector.CPU{
 			Total: 35.5,
+			Cores: 2,
 			Load1: 1.25,
+			Breakdown: collector.Breakdown{
+				Busy:   35.5,
+				User:   20.0,
+				System: 10.0,
+				Iowait: 4.5,
+				Steal:  1.0,
+				Idle:   64.5,
+			},
+			CtxSwitchRate: 1200.5,
 			PerCore: []collector.Core{
 				{Busy: 40.0},
 				{Busy: 31.0},
@@ -29,27 +39,55 @@ func TestFormatPrometheusMetrics(t *testing.T) {
 			Total:     16 * 1024 * 1024 * 1024,
 			Used:      8 * 1024 * 1024 * 1024,
 			Available: 8 * 1024 * 1024 * 1024,
+			Cached:    2 * 1024 * 1024 * 1024,
+			Buffers:   512 * 1024 * 1024,
 			Percent:   50.0,
 		},
 		Disk: collector.Disk{
 			Partitions: []collector.Partition{
-				{Device: "/dev/sda1", Mount: "/", Fstype: "ext4", Total: 1000, Free: 500, Percent: 50.0},
+				{
+					Device: "/dev/sda1", Mount: "/", Fstype: "ext4",
+					Total: 1000, Free: 500, Percent: 50.0,
+					InodeTotal: 10000, InodeFree: 8000, InodePercent: 20.0,
+				},
+				{
+					Device: "/dev/sdb1", Mount: "/data", Fstype: "xfs",
+					Total: 2000, Free: 1000, Percent: 50.0,
+					InodeTotal: 20000, InodeFree: 19000, InodePercent: 5.0,
+				},
 			},
 			IO: []collector.DiskIO{
-				{Name: "sda", ReadBPS: 1024, WriteBPS: 2048},
+				{Name: "sda", ReadBPS: 1024, WriteBPS: 2048, ReadIOPS: 12, WriteIOPS: 34, Busy: 25.0},
+				{Name: "sdb", ReadBPS: 512, WriteBPS: 1024, ReadIOPS: 6, WriteIOPS: 18, Busy: 10.0},
 			},
 		},
 		Net: collector.Net{
 			Interfaces: []collector.Iface{
-				{Name: "eth0", RxTotal: 10000, TxTotal: 20000, RxBPS: 500, TxBPS: 800, Virtual: false},
+				{Name: "eth0", RxTotal: 10000, TxTotal: 20000, RxBPS: 500, TxBPS: 800, ErrIn: 1, ErrOut: 2, DropIn: 3, DropOut: 4, Virtual: false},
+				{Name: "eth1", RxTotal: 30000, TxTotal: 40000, RxBPS: 100, TxBPS: 200, ErrIn: 0, ErrOut: 0, DropIn: 1, DropOut: 0, Virtual: false},
 			},
+			TCP: map[string]int{
+				"ESTABLISHED": 42,
+				"TIME_WAIT":   7,
+			},
+			TCPTotal: 49,
 		},
 		Sys: collector.Sys{
-			Procs:   200,
-			Threads: 800,
+			Procs:        200,
+			Threads:      800,
+			ProcsRunning: 3,
+			ProcsBlocked: 1,
+			FDUsed:       1234,
+			FDMax:        65536,
+		},
+		ActiveAlerts: []collector.ActiveAlert{
+			{Key: "cpu", Level: "warning", Value: 85.0},
 		},
 	}
+}
 
+func TestFormatPrometheusMetrics(t *testing.T) {
+	snap := fullTestSnapshot()
 	cfg := config.AgentConfig{
 		Cluster: "k8s-prod-bj",
 		NodeID:  "node-c2-01",
@@ -66,10 +104,17 @@ func TestFormatPrometheusMetrics(t *testing.T) {
 	for _, expectedHeader := range []string{
 		"# HELP wpal_cpu_usage_ratio",
 		"# TYPE wpal_cpu_usage_ratio gauge",
+		"# TYPE wpal_uptime_seconds gauge",
 		"# HELP node_memory_MemTotal_bytes",
 		"# TYPE node_memory_MemTotal_bytes gauge",
 		"# HELP node_network_receive_bytes_total",
 		"# TYPE node_network_receive_bytes_total counter",
+		"# HELP wpal_cpu_mode_ratio",
+		"# HELP node_filesystem_files",
+		"# HELP wpal_disk_busy_ratio",
+		"# HELP wpal_net_tcp_connections",
+		"# HELP wpal_system_fd_used",
+		"# HELP wpal_alert_active",
 	} {
 		if !strings.Contains(text, expectedHeader) {
 			t.Errorf("缺少 Prometheus 头声明: %q", expectedHeader)
@@ -87,8 +132,75 @@ func TestFormatPrometheusMetrics(t *testing.T) {
 		t.Errorf("多核 cpu 0 标签缺失或格式不正确")
 	}
 
-	// 4. 验证磁盘挂载标签
-	if !strings.Contains(text, `node_filesystem_size_bytes{cluster="k8s-prod-bj",device="/dev/sda1",env="production",fstype="ext4",instance="node-c2-01",mount="/",tier="backend"} 1000`) {
-		t.Errorf("磁盘挂载分区标签缺失或格式不正确")
+	// 4. 验证磁盘挂载标签使用 mountpoint
+	if !strings.Contains(text, `node_filesystem_size_bytes{cluster="k8s-prod-bj",device="/dev/sda1",env="production",fstype="ext4",instance="node-c2-01",mountpoint="/",tier="backend"} 1000`) {
+		t.Errorf("磁盘挂载分区标签缺失或格式不正确:\n%s", text)
+	}
+
+	// 5. 验证新增核心指标样本
+	for _, snippet := range []string{
+		`wpal_cpu_mode_ratio{cluster="k8s-prod-bj",env="production",instance="node-c2-01",mode="iowait",tier="backend"} 0.0450`,
+		`node_memory_Cached_bytes{cluster="k8s-prod-bj",env="production",instance="node-c2-01",tier="backend"} 2147483648`,
+		`wpal_filesystem_inode_usage_ratio{cluster="k8s-prod-bj",device="/dev/sda1",env="production",fstype="ext4",instance="node-c2-01",mountpoint="/",tier="backend"} 0.2000`,
+		`wpal_disk_busy_ratio{cluster="k8s-prod-bj",device="sda",env="production",instance="node-c2-01",tier="backend"} 0.2500`,
+		`wpal_net_tcp_connections{cluster="k8s-prod-bj",env="production",instance="node-c2-01",state="ESTABLISHED",tier="backend"} 42`,
+		`wpal_system_fd_used{cluster="k8s-prod-bj",env="production",instance="node-c2-01",tier="backend"} 1234`,
+		`wpal_alert_active{cluster="k8s-prod-bj",env="production",instance="node-c2-01",key="cpu",level="warning",tier="backend"} 1`,
+	} {
+		if !strings.Contains(text, snippet) {
+			t.Errorf("缺少预期指标样本 %q", snippet)
+		}
+	}
+}
+
+func TestFormatPrometheusMetricsExpositionOrder(t *testing.T) {
+	text := string(formatPrometheusMetrics(fullTestSnapshot(), config.AgentConfig{}))
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+
+	closedFamilies := map[string]bool{}
+	seenHelp := map[string]bool{}
+	seenType := map[string]bool{}
+	currentFamily := ""
+
+	for i, line := range lines {
+		switch {
+		case strings.HasPrefix(line, "# HELP "):
+			rest := strings.TrimPrefix(line, "# HELP ")
+			name := strings.Fields(rest)[0]
+			if currentFamily != "" && currentFamily != name {
+				closedFamilies[currentFamily] = true
+			}
+			if closedFamilies[name] || seenHelp[name] {
+				t.Fatalf("第 %d 行指标族 %q HELP 重复或交错", i+1, name)
+			}
+			seenHelp[name] = true
+			currentFamily = name
+		case strings.HasPrefix(line, "# TYPE "):
+			rest := strings.TrimPrefix(line, "# TYPE ")
+			name := strings.Fields(rest)[0]
+			if currentFamily != name {
+				t.Fatalf("第 %d 行 TYPE %q 未紧跟对应 HELP（当前族 %q）", i+1, name, currentFamily)
+			}
+			if seenType[name] {
+				t.Fatalf("第 %d 行指标族 %q TYPE 重复", i+1, name)
+			}
+			seenType[name] = true
+		case strings.HasPrefix(line, "#") || line == "":
+			continue
+		default:
+			name := line
+			if idx := strings.IndexAny(line, "{ "); idx >= 0 {
+				name = line[:idx]
+			}
+			if closedFamilies[name] {
+				t.Fatalf("第 %d 行指标 %q 在指标族关闭后再次出现（发生交错）", i+1, name)
+			}
+			if name != currentFamily {
+				t.Fatalf("第 %d 行样本 %q 不属于当前指标族 %q", i+1, name, currentFamily)
+			}
+			if !seenHelp[name] || !seenType[name] {
+				t.Fatalf("第 %d 行样本 %q 缺少前置 HELP/TYPE", i+1, name)
+			}
+		}
 	}
 }

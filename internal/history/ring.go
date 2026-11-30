@@ -11,7 +11,9 @@ package history
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -61,7 +63,7 @@ type header struct {
 
 // Ring 是环形历史存储。
 type Ring struct {
-	mu     sync.Mutex
+	mu     sync.RWMutex
 	file   *os.File
 	path   string
 	cap    int
@@ -95,7 +97,7 @@ func Open(path string, capacity, memWindow int) (*Ring, error) {
 	return r, nil
 }
 
-// load 读取文件头，必要时初始化文件。
+// load 读取文件头，必要时初始化或按新容量迁移文件。
 func (r *Ring) load() error {
 	fi, err := r.file.Stat()
 	if err != nil {
@@ -119,12 +121,19 @@ func (r *Ring) load() error {
 		// 版本或魔数不匹配：重置文件，避免读到错乱数据
 		return r.initFile()
 	}
+
+	// 用户调整了留存时长或落盘间隔导致容量变化：按旧容量读出有效记录并迁移到新布局，
+	// 避免环形取模偏移错位导致读出乱序或旧数据残留。
+	if h.Capacity != uint32(r.cap) {
+		return r.migrateCapacity(h)
+	}
+
 	r.head = h.Head
-	// 把尾部 memWindow 条读进内存
-	all, err := r.readAll()
+	b1, b2, err := r.readRawSegments(r.cap, r.head)
 	if err != nil {
 		return err
 	}
+	all := decodeSegments(b1, b2)
 	if len(all) > r.memCap {
 		all = all[len(all)-r.memCap:]
 	}
@@ -132,23 +141,66 @@ func (r *Ring) load() error {
 	return nil
 }
 
+// migrateCapacity 将旧容量环形文件中的有效历史搬迁到新容量布局中。
+func (r *Ring) migrateCapacity(oldHeader header) error {
+	var oldSamples []Sample
+	if oldHeader.Capacity > 0 && oldHeader.Head > 0 {
+		b1, b2, err := r.readRawSegments(int(oldHeader.Capacity), oldHeader.Head)
+		if err == nil {
+			oldSamples = decodeSegments(b1, b2)
+		}
+	}
+
+	if err := r.initFile(); err != nil {
+		return err
+	}
+
+	if len(oldSamples) > r.cap {
+		oldSamples = oldSamples[len(oldSamples)-r.cap:]
+	}
+	for _, s := range oldSamples {
+		buf := encodeSample(s)
+		off := int64(headerSize) + int64(r.head%uint64(r.cap))*recordSize
+		if _, err := r.file.WriteAt(buf, off); err != nil {
+			return err
+		}
+		r.head++
+	}
+	if err := r.writeHeaderLocked(); err != nil {
+		return err
+	}
+
+	memSamples := oldSamples
+	if len(memSamples) > r.memCap {
+		memSamples = memSamples[len(memSamples)-r.memCap:]
+	}
+	r.mem = append(r.mem[:0], memSamples...)
+	return nil
+}
+
 func (r *Ring) initFile() error {
+	r.head = 0
+	r.mem = r.mem[:0]
+	if err := r.writeHeaderLocked(); err != nil {
+		return err
+	}
+	// 预分配文件，空间一次到位，避免后续写入时文件反复增长
+	return r.file.Truncate(headerSize + int64(r.cap)*recordSize)
+}
+
+func (r *Ring) writeHeaderLocked() error {
+	count := r.head
+	if count > uint64(r.cap) {
+		count = uint64(r.cap)
+	}
 	hbuf := make([]byte, headerSize)
 	copy(hbuf[:8], magic)
 	binary.LittleEndian.PutUint32(hbuf[8:12], version)
 	binary.LittleEndian.PutUint32(hbuf[12:16], uint32(r.cap))
-	binary.LittleEndian.PutUint64(hbuf[16:24], 0)
-	binary.LittleEndian.PutUint64(hbuf[24:32], 0)
-	if _, err := r.file.WriteAt(hbuf, 0); err != nil {
-		return err
-	}
-	// 预分配文件，空间一次到位，避免后续写入时文件反复增长
-	if err := r.file.Truncate(headerSize + int64(r.cap)*recordSize); err != nil {
-		return err
-	}
-	r.head = 0
-	r.mem = r.mem[:0]
-	return nil
+	binary.LittleEndian.PutUint64(hbuf[16:24], r.head)
+	binary.LittleEndian.PutUint64(hbuf[24:32], count)
+	_, err := r.file.WriteAt(hbuf, 0)
+	return err
 }
 
 // Append 追加一条采样。
@@ -163,14 +215,7 @@ func (r *Ring) Append(s Sample) error {
 	}
 	r.head++
 
-	// 更新文件头
-	hbuf := make([]byte, headerSize)
-	binary.LittleEndian.PutUint32(hbuf[8:12], version)
-	binary.LittleEndian.PutUint32(hbuf[12:16], uint32(r.cap))
-	binary.LittleEndian.PutUint64(hbuf[16:24], r.head)
-	binary.LittleEndian.PutUint64(hbuf[24:32], uint64(len(r.mem)))
-	copy(hbuf[:8], magic)
-	if _, err := r.file.WriteAt(hbuf, 0); err != nil {
+	if err := r.writeHeaderLocked(); err != nil {
 		return err
 	}
 
@@ -189,12 +234,13 @@ func (r *Ring) Query(since time.Time) ([]Sample, error) {
 }
 
 // QueryDownsampled 返回 since 之后并降采样到最多 maxPoints 点的采样切片。
+//
+// 锁仅覆盖内存切片复制与磁盘原始字节读取，解码、时间过滤与降采样均在锁外执行，
+// 避免长范围历史查询阻塞主采样循环的 Append。
 func (r *Ring) QueryDownsampled(since time.Time, maxPoints int) ([]Sample, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
 	cut := since.Unix()
 
+	r.mu.RLock()
 	// 优先检查常驻内存窗口：若查询范围在内存环覆盖时间内，直接零磁盘 IO 返回
 	if len(r.mem) > 0 && r.mem[0].TS <= cut {
 		out := make([]Sample, 0, len(r.mem))
@@ -203,16 +249,20 @@ func (r *Ring) QueryDownsampled(since time.Time, maxPoints int) ([]Sample, error
 				out = append(out, s)
 			}
 		}
+		r.mu.RUnlock()
 		if maxPoints > 0 && len(out) > maxPoints {
 			return Downsample(out, maxPoints), nil
 		}
 		return out, nil
 	}
 
-	all, err := r.readAll()
+	b1, b2, err := r.readRawSegments(r.cap, r.head)
+	r.mu.RUnlock()
 	if err != nil {
 		return nil, err
 	}
+
+	all := decodeSegments(b1, b2)
 	out := make([]Sample, 0, len(all))
 	for _, s := range all {
 		if s.TS >= cut {
@@ -225,57 +275,64 @@ func (r *Ring) QueryDownsampled(since time.Time, maxPoints int) ([]Sample, error
 	return out, nil
 }
 
-// readAll 读出文件中的全部有效记录。调用方需持有锁。
-// 通过计算环形偏移，将数万次分散的系统调用优化为最多 2 次连续大块读取。
-func (r *Ring) readAll() ([]Sample, error) {
-	hbuf := make([]byte, headerSize)
-	if _, err := r.file.ReadAt(hbuf, 0); err != nil {
-		return nil, err
+// readRawSegments 按时间顺序读出环形文件中的原始字节段（最多 2 次大块 ReadAt）。
+// 调用方需持有读锁或写锁。
+func (r *Ring) readRawSegments(capacity int, head uint64) ([]byte, []byte, error) {
+	if capacity <= 0 || head == 0 {
+		return nil, nil, nil
 	}
-	head := binary.LittleEndian.Uint64(hbuf[16:24])
 	n := head
-	if n > uint64(r.cap) {
-		n = uint64(r.cap)
-	}
-	if n == 0 {
-		return nil, nil
+	if n > uint64(capacity) {
+		n = uint64(capacity)
 	}
 
 	startIdx := head - n
-	startSlot := int(startIdx % uint64(r.cap))
+	startSlot := int(startIdx % uint64(capacity))
 
-	out := make([]Sample, 0, n)
 	seg1Count := int(n)
-	if startSlot+seg1Count > r.cap {
-		seg1Count = r.cap - startSlot
+	if startSlot+seg1Count > capacity {
+		seg1Count = capacity - startSlot
 	}
 	seg2Count := int(n) - seg1Count
 
-	// 读取段 1（从 startSlot 至文件末尾或 head）
+	var buf1, buf2 []byte
 	if seg1Count > 0 {
-		buf1 := make([]byte, seg1Count*recordSize)
+		buf1 = make([]byte, seg1Count*recordSize)
 		off1 := int64(headerSize) + int64(startSlot)*int64(recordSize)
-		if _, err := r.file.ReadAt(buf1, off1); err != nil {
-			return out, nil
+		nr, err := r.file.ReadAt(buf1, off1)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return nil, nil, err
 		}
-		for i := 0; i < seg1Count; i++ {
-			out = append(out, decodeSample(buf1[i*recordSize:(i+1)*recordSize]))
-		}
+		buf1 = buf1[:nr-(nr%recordSize)]
 	}
 
-	// 读取段 2（环形回绕到文件起始段）
 	if seg2Count > 0 {
-		buf2 := make([]byte, seg2Count*recordSize)
+		buf2 = make([]byte, seg2Count*recordSize)
 		off2 := int64(headerSize)
-		if _, err := r.file.ReadAt(buf2, off2); err != nil {
-			return out, nil
+		nr, err := r.file.ReadAt(buf2, off2)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return nil, nil, err
 		}
-		for i := 0; i < seg2Count; i++ {
-			out = append(out, decodeSample(buf2[i*recordSize:(i+1)*recordSize]))
-		}
+		buf2 = buf2[:nr-(nr%recordSize)]
 	}
 
-	return out, nil
+	return buf1, buf2, nil
+}
+
+// decodeSegments 在无锁环境下将原始环形字节段解码为 Sample 切片。
+func decodeSegments(buf1, buf2 []byte) []Sample {
+	total := (len(buf1) + len(buf2)) / recordSize
+	if total == 0 {
+		return nil
+	}
+	out := make([]Sample, 0, total)
+	for i := 0; i+recordSize <= len(buf1); i += recordSize {
+		out = append(out, decodeSample(buf1[i:i+recordSize]))
+	}
+	for i := 0; i+recordSize <= len(buf2); i += recordSize {
+		out = append(out, decodeSample(buf2[i:i+recordSize]))
+	}
+	return out
 }
 
 // Close 关闭文件。
@@ -290,13 +347,9 @@ func (r *Ring) Path() string { return r.path }
 
 // Stats 返回当前记录数与磁盘占用。
 func (r *Ring) Stats() (count int, bytes int64) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	hbuf := make([]byte, headerSize)
-	if _, err := r.file.ReadAt(hbuf, 0); err != nil {
-		return 0, 0
-	}
-	head := binary.LittleEndian.Uint64(hbuf[16:24])
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	head := r.head
 	if head > uint64(r.cap) {
 		head = uint64(r.cap)
 	}

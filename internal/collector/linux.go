@@ -62,10 +62,11 @@ type linuxCollector struct {
 	diskMajor map[string]bool // major:minor -> 整盘
 
 	// 温档（进程榜）缓存：到点才重新枚举，其余帧复用上次结果。
-	procAt         time.Time
-	cachedProcs    []Proc
-	cachedProcsMem []Proc
-	cachedThreads  int
+	procAt          time.Time
+	cachedProcs     []Proc
+	cachedProcsMem  []Proc
+	cachedProcCount int
+	cachedThreads   int
 
 	// 冷档缓存：TCP 连接状态。
 	slowAt         time.Time
@@ -74,15 +75,21 @@ type linuxCollector struct {
 }
 
 func newCollector(opts Options) Collector {
+	if opts.HostRoot == "" {
+		// 容器中若按约定将宿主根挂载在 /host/root，则自动启用映射，无需额外传参。
+		opts.HostRoot = detectHostRoot("/host/root")
+	}
 	c := &linuxCollector{
-		opts:      opts,
-		prevDisk:  map[string]diskCounter{},
-		prevNet:   map[string]netCounter{},
-		prevProc:  map[int]procTimes{},
-		uidNames:  map[int]string{},
-		diskMajor: map[string]bool{},
-		pageSize:  int64(os.Getpagesize()),
-		prevAt:    time.Now(),
+		opts:           opts,
+		prevDisk:       map[string]diskCounter{},
+		prevNet:        map[string]netCounter{},
+		prevProc:       map[int]procTimes{},
+		uidNames:       map[int]string{},
+		diskMajor:      map[string]bool{},
+		cachedProcs:    []Proc{},
+		cachedProcsMem: []Proc{},
+		pageSize:       int64(os.Getpagesize()),
+		prevAt:         time.Now(),
 	}
 	return c
 }
@@ -125,12 +132,22 @@ func (c *linuxCollector) Collect() (*Snapshot, error) {
 	// 进程榜不需要秒级：排名变化远慢于 1Hz，而枚举全表要为每个进程
 	// 读取 /proc/<pid> 下的多个文件，进程多时同样不便宜。
 	if shouldSample(c.procAt, now, c.opts.ProcessInterval) {
-		// 差分间隔用上次进程采样的实际间隔，不能用主循环 dt，
-		// 否则占比会被降频比例稀释。见 sampleDelta 的说明。
-		procDt := sampleDelta(c.procAt, now, c.opts.ProcessInterval)
-		byCPU, byMem, threads := c.collectProcs(procDt, snap.Mem.Total)
-		c.cachedProcs, c.cachedProcsMem = byCPU, byMem
-		c.cachedThreads = threads
+		if c.opts.SkipProcessDetails {
+			// Headless 探针不需要进程榜明细，仅保留进程数与线程数，省去 cmdline 与排序开销。
+			procs, threads := c.collectProcCounts()
+			c.cachedProcs = []Proc{}
+			c.cachedProcsMem = []Proc{}
+			c.cachedProcCount = procs
+			c.cachedThreads = threads
+		} else {
+			// 差分间隔用上次进程采样的实际间隔，不能用主循环 dt，
+			// 否则占比会被降频比例稀释。见 sampleDelta 的说明。
+			procDt := sampleDelta(c.procAt, now, c.opts.ProcessInterval)
+			byCPU, byMem, procs, threads := c.collectProcs(procDt, snap.Mem.Total)
+			c.cachedProcs, c.cachedProcsMem = byCPU, byMem
+			c.cachedProcCount = procs
+			c.cachedThreads = threads
+		}
 		c.procAt = now
 	}
 	snap.Procs, snap.ProcsMem = c.cachedProcs, c.cachedProcsMem
@@ -460,7 +477,7 @@ func (c *linuxCollector) collectSys(threads int, cpu CPU) Sys {
 	}
 
 	return Sys{
-		Procs:            len(c.prevProc),
+		Procs:            c.cachedProcCount,
 		Threads:          threads,
 		ProcsRunning:     running,
 		ProcsBlocked:     blocked,
