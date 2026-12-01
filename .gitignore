@@ -4,6 +4,8 @@
 *.exe
 *.test
 *.out
+__pycache__/
+*.pyc
 
 # 运行时数据
 /data/
