@@ -52,9 +52,11 @@ dashboard in the browser — no Python, no Node, no container runtime, no databa
 
 ## Screenshots
 
-| Live | Dark | English | History replay |
-|---|---|---|---|
-| ![Live](docs/images/dashboard-light.png) | ![Dark](docs/images/dashboard-dark.png) | ![English](docs/images/dashboard-en.png) | ![History](docs/images/dashboard-history.png) |
+| Cyber Fluid | Holographic Orbit |
+|---|---|
+| ![Cyber Fluid](docs/images/style-cyber-fluid.png) | ![Holographic Orbit](docs/images/style-holo-orbit.png) |
+| **Quantum Dynamic** | **Kinetic Data HUD** |
+| ![Quantum Dynamic](docs/images/style-quantum.png) | ![Kinetic Data HUD](docs/images/style-kinetic-hud.png) |
 
 ---
 

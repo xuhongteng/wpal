@@ -14,15 +14,16 @@ internal/
     other.go            macOS / Windows：gopsutil
     util.go             公共辅助函数（无 build tag）
   config/             YAML + 环境变量 + flag 配置
-  history/            有界环形文件（ring.go）与事件日志（events.go）
-  alerts/             阈值状态机（engine.go）与规则定义（rules.go）
-  sampler/            采样循环、落盘与广播
-  server/             HTTP 路由、WebSocket 集线器、静态资源
-  i18n/               后端侧兜底文案
+  history/            有界环形文件（ring.go）
+  sampler/            采样循环、落盘、广播与 OnSnapshot 外部插件钩子
+  server/             HTTP 路由、WebSocket 集线器、静态资源（含 --no-ui / 鉴权 / /metrics）
   version/            版本信息（通过 ldflags 注入）
-web/                  前端（嵌入二进制）
+web/                  纯原生 Canvas 2D 前端（嵌入二进制）
+  themes.js            四套大屏皮肤与两套布局注册中心
+  hero.js              中央纯光影视觉核与左侧仪表组件引擎
+  chart.js             零依赖流光/柱状曲线图表引擎
   locales/             zh-CN.json / en-US.json
-  embed.go             go:embed 指令
+  embed.go             go:embed 指令（及 embed_noweb.go 空桩）
 packaging/            systemd、launchd、Windows、deb、rpm、安装脚本
 tools/                验证脚本
 ```
@@ -31,26 +32,15 @@ tools/                验证脚本
 
 ## 构建环境
 
-> 很多 CI 镜像上的 `/tmp` 是容量很小的 tmpfs。请把 Go 缓存放在 `$HOME` 下。
-
-```bash
-export GOROOT="$HOME/sdk/go"
-export GOPATH="$HOME/go"
-export GOMODCACHE="$GOPATH/pkg/mod"
-export GOCACHE="$GOPATH/.cache/go-build"
-export GOTMPDIR="$GOPATH/tmp"
-export GOPROXY="https://goproxy.cn,direct"
-export CGO_ENABLED=0
-```
-
-`make` 已经导出这些变量；`scripts/env.sh` 里是同一份清单，供手动使用。
+建议使用 Go 1.23+（发布构建固定 `CGO_ENABLED=0`，带 `-race` 测试时使用 cgo）；若磁盘或 `/tmp` 为小容量 tmpfs，可通过 `GOCACHE` / `GOTMPDIR` 指向用户目录。
 
 ---
 
 ## 常用命令
 
 ```bash
-make build       # ./bin/wpal
+make build       # ./bin/wpal（含嵌入式 WebUI）
+make build-noweb # ./bin/wpal-headless（-tags noweb 无前端极简探针）
 make run         # 以 ./data 为数据目录运行
 make test        # 带 -race 的单元测试
 make vet         # go vet
@@ -107,9 +97,7 @@ make verify-a1    # 只跑字段对比
 
 1. 在 **两个** 文件 `web/locales/zh-CN.json` 和 `web/locales/en-US.json` 中添加键。
    两边键集合不一致时 `tools/verify_i18n.py` 会失败。
-2. 在前端通过 `t('key', {param: value})` 使用它。
-3. 后端侧兜底文案放在 `internal/i18n/i18n.go`；后端同时会输出
-   `label_key` / `detail_key`，供前端翻译。
+2. 在前端通过 `t('key', {param: value})` 或 `data-i18n="key"` 使用它。
 
 ---
 

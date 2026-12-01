@@ -51,9 +51,11 @@ Wpal 是一个服务器监控看板，交付形态是**一个静态二进制文�
 
 ## 截图
 
-| 实时视图 | 暗色模式 | 英文界面 | 历史回看 |
-|---|---|---|---|
-| ![实时](docs/images/dashboard-light.png) | ![暗色](docs/images/dashboard-dark.png) | ![英文](docs/images/dashboard-en.png) | ![历史](docs/images/dashboard-history.png) |
+| 赛博流体（Cyber Fluid） | 全息星轨（Holographic Orbit） |
+|---|---|
+| ![赛博流体](docs/images/style-cyber-fluid.png) | ![全息星轨](docs/images/style-holo-orbit.png) |
+| **量子动态（Quantum Dynamic）** | **动能战术 HUD（Kinetic Data HUD）** |
+| ![量子动态](docs/images/style-quantum.png) | ![动能战术 HUD](docs/images/style-kinetic-hud.png) |
 
 ---
 

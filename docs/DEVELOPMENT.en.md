@@ -14,15 +14,16 @@ internal/
     other.go            macOS / Windows: gopsutil
     util.go             Shared helpers (no build tag)
   config/             YAML + env + flag configuration
-  history/            Bounded ring file (ring.go) and event log (events.go)
-  alerts/             Threshold state machine (engine.go) and rules (rules.go)
-  sampler/            Sampling loop, persistence and broadcast
-  server/             HTTP routes, WebSocket hub, static assets
-  i18n/               Backend-side fallback texts
+  history/            Bounded ring file (ring.go)
+  sampler/            Sampling loop, persistence, broadcast, and OnSnapshot hook
+  server/             HTTP routes, WebSocket hub, static assets (--no-ui / auth / /metrics)
   version/            Version info (injected via ldflags)
-web/                  Frontend (embedded into the binary)
+web/                  Dependency-free native Canvas 2D UI (embedded)
+  themes.js            4 built-in styles + 2 layout registry
+  hero.js              Center visual sculptures & left-wing widgets engine
+  chart.js             Native streaming area/bar chart engine
   locales/             zh-CN.json / en-US.json
-  embed.go             go:embed directive
+  embed.go             go:embed directive (and embed_noweb.go stub)
 packaging/            systemd, launchd, Windows, deb, rpm, install script
 tools/                Verification scripts
 ```
@@ -31,26 +32,17 @@ tools/                Verification scripts
 
 ## Build environment
 
-> `/tmp` on many CI images is a small tmpfs. Keep the Go caches under `$HOME`.
-
-```bash
-export GOROOT="$HOME/sdk/go"
-export GOPATH="$HOME/go"
-export GOMODCACHE="$GOPATH/pkg/mod"
-export GOCACHE="$GOPATH/.cache/go-build"
-export GOTMPDIR="$GOPATH/tmp"
-export GOPROXY="https://goproxy.cn,direct"
-export CGO_ENABLED=0
-```
-
-`make` already exports these; `scripts/env.sh` has the same list for manual use.
+Requires Go 1.23+ (release builds use `CGO_ENABLED=0`; `make test` uses cgo for
+`-race`). On CI hosts where `/tmp` is a small tmpfs, point `GOCACHE` / `GOTMPDIR`
+to a persistent user directory.
 
 ---
 
 ## Common commands
 
 ```bash
-make build       # ./bin/wpal
+make build       # ./bin/wpal (with embedded WebUI)
+make build-noweb # ./bin/wpal-headless (-tags noweb stripped probe)
 make run         # run with ./data as the data directory
 make test        # unit tests with -race
 make vet         # go vet
@@ -113,9 +105,7 @@ differ for reasons that have nothing to do with correctness.
 
 1. Add the key to **both** `web/locales/zh-CN.json` and `web/locales/en-US.json`.
    `tools/verify_i18n.py` fails if the key sets diverge.
-2. Use it in the frontend with `t('key', {param: value})`.
-3. Backend-side fallback texts live in `internal/i18n/i18n.go`; the backend also
-   emits `label_key` / `detail_key` so the frontend can translate them.
+2. Use it in the frontend with `t('key', {param: value})` or `data-i18n="key"`.
 
 ---
 

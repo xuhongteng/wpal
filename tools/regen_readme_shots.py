@@ -1,47 +1,51 @@
-from playwright.sync_api import sync_playwright
+"""重新生成 README 使用的 4 套科幻大屏风格截图。
+
+以 1280×800 单屏驾驶舱分辨率依次切换赛博流体、全息星轨、量子动态、动能战术 HUD，
+等待实时曲线与 Canvas 视觉核稳定后写入 docs/images/。
+"""
+from __future__ import annotations
+
 import pathlib
 import time
+from playwright.sync_api import sync_playwright
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
-OUT = str(REPO / "docs" / "images")
+OUT = REPO / "docs" / "images"
 
-with sync_playwright() as p:
-    browser = p.chromium.launch(args=["--no-sandbox", "--disable-dev-shm-usage"])
-    ctx = browser.new_context(viewport={"width": 1600, "height": 1000}, device_scale_factor=1)
-    page = ctx.new_page()
+STYLES = [
+    ("cyber-fluid", "style-cyber-fluid.png"),
+    ("holo-orbit", "style-holo-orbit.png"),
+    ("quantum", "style-quantum.png"),
+    ("kinetic-hud", "style-kinetic-hud.png"),
+]
 
-    # 清空本地偏好，确保从默认状态开始
-    page.goto("http://127.0.0.1:8891/", wait_until="domcontentloaded")
-    page.evaluate("() => { localStorage.clear(); }")
-    page.reload(wait_until="networkidle")
-    time.sleep(3.0)
 
-    # 1) 浅色实时视图
-    page.screenshot(path=f"{OUT}/dashboard-light.png", full_page=True)
-    print("OK dashboard-light.png")
+def main() -> None:
+    OUT.mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as p:
+        browser = p.chromium.launch(args=["--no-sandbox", "--disable-dev-shm-usage"])
+        ctx = browser.new_context(viewport={"width": 1280, "height": 800}, device_scale_factor=1)
+        page = ctx.new_page()
 
-    # 2) 暗色实时视图
-    page.click("#theme-toggle")
-    time.sleep(2.0)
-    page.screenshot(path=f"{OUT}/dashboard-dark.png", full_page=True)
-    print("OK dashboard-dark.png")
-    # 切回浅色
-    page.click("#theme-toggle")
-    time.sleep(1.5)
+        # 清空本地偏好并预留足够采样时长，确保底部 4 路实时波形充分展开
+        page.goto("http://127.0.0.1:8891/", wait_until="domcontentloaded")
+        page.evaluate("() => { localStorage.clear(); }")
+        page.reload(wait_until="networkidle")
+        time.sleep(5.0)
 
-    # 3) 英文界面
-    page.click("#lang-toggle")
-    time.sleep(2.0)
-    page.screenshot(path=f"{OUT}/dashboard-en.png", full_page=True)
-    print("OK dashboard-en.png")
-    # 切回中文
-    page.click("#lang-toggle")
-    time.sleep(1.5)
+        for idx, (skin_id, filename) in enumerate(STYLES):
+            if idx > 0:
+                page.click("#skin-btn")
+                page.click(f'[data-skin-id="{skin_id}"]')
+                time.sleep(1.5)
+            out_path = OUT / filename
+            page.screenshot(path=str(out_path))
+            print(f"OK {filename}")
 
-    # 4) 历史回放视图（1h）
-    page.click('button[data-range="1h"]')
-    time.sleep(2.5)
-    page.screenshot(path=f"{OUT}/dashboard-history.png", full_page=True)
-    print("OK dashboard-history.png")
+        # 截完图恢复默认风格偏好，避免影响同一浏览器上下文
+        page.evaluate("() => { localStorage.clear(); }")
+        browser.close()
 
-    browser.close()
+
+if __name__ == "__main__":
+    main()

@@ -20,7 +20,7 @@ Wpal - 轻量级跨平台服务器资源监控看板，单个静态二进制、�
 
 ## Setup commands
 
-- 安装依赖：`go mod download`
+- `make build` / `make build-noweb` — 构建完整版 `./bin/wpal` 或无前端极简探针 `./bin/wpal-headless`（`-tags noweb`）
 - 构建：`make build`（产物 `./bin/wpal`）
 - 本地运行：`make run`
 - 测试：`make test`（带 `-race`，需要 cgo）
@@ -34,12 +34,11 @@ Wpal - 轻量级跨平台服务器资源监控看板，单个静态二进制、�
 
 - `cmd/wpal/` — CLI 入口：flag 解析、组件装配、优雅退出
 - `internal/collector/` — 指标采集；`collector.go` 是 JSON 契约的唯一真源
-- `internal/sampler/` — 单采样循环与多订阅者广播
-- `internal/history/` — 有界环形文件与事件日志
-- `internal/alerts/` — 阈值状态机与规则
-- `internal/server/` — HTTP 路由、WebSocket 集线器、静态资源
-- `internal/config/`、`internal/i18n/`、`internal/version/` — 配置、文案、版本信息
-- `web/` — 前端（嵌入二进制），`web/locales/` 为界面文案
+- `internal/sampler/` — 单采样循环、多订阅者广播与 `OnSnapshot` 外部插件钩子
+- `internal/history/` — 有界环形文件（`history.db`）
+- `internal/server/` — HTTP 路由、WebSocket 集线器、静态资源（含 `--no-ui` / `unix://` / token 鉴权）
+- `internal/config/`、`internal/version/` — 配置、版本信息
+- `web/` — 原生 Canvas 2D 前端（嵌入二进制，含 4 套大屏皮肤与 2 套布局），`web/locales/` 为界面文案
 - `reference/python-impl/` — Python 参考实现，仅用于本地比对，不进发布包
 - `tools/` — 验收脚本
 - `packaging/` — deb/rpm/systemd/launchd/Windows/Docker 打包

@@ -34,30 +34,29 @@ reported separately and match `df` exactly.
 
 Swap is not released back to the OS when a process exits — the pages stay in
 swap until something else needs that memory. A high swap percentage with low
-memory pressure is therefore normal and not, by itself, a problem. The alert
-rule exists to catch *growing* swap.
+memory pressure is therefore normal and not, by itself, a problem; watch active
+swap I/O paging instead.
 
 ---
 
-### The dashboard says "系统正常" but I expected an alert. Why?
+### How do I set up alerting?
 
-Two common reasons:
+To keep the core binary minimal and zero-dependency, Wpal intentionally leaves
+built-in alert state machines and webhook senders out of the core binary:
 
-1. The rule has a `hold` window — the value must stay above the threshold
-   continuously for that long before it fires.
-2. The value recovered before `hold` elapsed, so the timer reset.
-
-Watch the event stream (bottom-right) to see what actually fired.
+1. **Prometheus Alertmanager (recommended)**: scrape `GET /metrics` and manage alerting rules centrally;
+2. **Go plugin hook**: subscribe via `sampler.OnSnapshot(fn)` when embedding or extending Wpal with custom alerting pipelines.
 
 ---
 
 ### Does the dashboard have authentication?
 
-No. Wpal binds to `127.0.0.1` and expects a reverse proxy to provide
-TLS and authentication. See [INSTALL.md](INSTALL.en.md#exposing-the-dashboard).
+By default Wpal binds to `127.0.0.1` for zero-config local/tunnel usage, and
+supports optional lightweight token auth when needed:
 
-If you must expose it directly, put it behind nginx with
-`auth_basic`, an OAuth proxy, or an IP allow-list.
+- Set `--token <secret>`, `WPAL_AUTH_TOKEN`, or `server.auth_token` (keeps `GET /api/health` anonymous while protecting all other HTTP/WS routes);
+- Use `--no-ui` to serve only `/metrics` + APIs, or `--no-server` / `unix://` domain sockets to avoid opening TCP ports;
+- When exposing publicly, place nginx or Caddy in front for TLS and access control. See [INSTALL.md](INSTALL.en.md#exposing-the-dashboard).
 
 ---
 
@@ -87,11 +86,11 @@ The file never grows beyond that, regardless of uptime.
 
 ---
 
-### What is the difference between `load` and `load per core`?
+### How should I read `load` relative to CPU cores?
 
-The `load` rule compares `load1` against the number of CPU cores, so a load
-average of 4 on a 4-core machine trips it. That is usually what you want:
-"all cores are busy".
+`load1` / `load5` / `load15` report the 1-, 5-, and 15-minute run-queue
+averages. On an N-core host, a `load1` around N indicates cores are saturated,
+while values sustained above N indicate CPU scheduling contention.
 
 ---
 

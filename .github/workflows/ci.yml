@@ -52,13 +52,22 @@ jobs:
         with:
           go-version: '1.23'
           cache: true
+      - name: Check i18n locale parity
+        if: matrix.os == 'ubuntu-latest'
+        run: python3 -c "import json; zh=set(json.load(open('web/locales/zh-CN.json'))); en=set(json.load(open('web/locales/en-US.json'))); assert zh==en, (zh-en, en-zh)"
       - name: go vet
-        run: go vet ./...
+        run: |
+          go vet ./...
+          go vet -tags noweb ./...
       - name: go test
-        run: go test -coverprofile=coverage.out ./...
+        run: |
+          go test -coverprofile=coverage.out ./...
+          go test -tags noweb ./...
       - name: go test (race, linux only)
         if: matrix.os == 'ubuntu-latest'
-        run: go test -race ./...
+        run: |
+          go test -race ./...
+          go test -race -tags noweb ./...
       - name: upload coverage
         if: matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@v7
@@ -101,6 +110,21 @@ jobs:
           echo "binary size: $size bytes (limit $limit)"
           if [ "$size" -gt "$limit" ]; then
             echo "::error::binary exceeds the 12 MB size budget"
+            exit 1
+          fi
+      - name: Build -tags noweb (linux/amd64)
+        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        env:
+          GOOS: linux
+          GOARCH: amd64
+          CGO_ENABLED: 0
+        run: |
+          go build -tags noweb -trimpath -ldflags "-s -w" -o dist/wpal-headless ./cmd/wpal
+          size=$(stat -c%s dist/wpal-headless)
+          limit=$((12 * 1024 * 1024))
+          echo "headless binary size: $size bytes (limit $limit)"
+          if [ "$size" -gt "$limit" ]; then
+            echo "::error::headless binary exceeds the 12 MB size budget"
             exit 1
           fi
       - uses: actions/upload-artifact@v7

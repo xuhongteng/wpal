@@ -58,18 +58,20 @@ def main() -> int:
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
 
-        # 英文模式
+        # 英文模式：排除语言切换按钮（其文案固定为"中/EN"以供切回中文）
         page.goto(args.url + "/?lang=en-US", wait_until="domcontentloaded", timeout=30000)
-        page.wait_for_timeout(6000)
-        en_text = page.evaluate("document.body.innerText")
-        en_html = page.inner_html("body")
+        page.wait_for_timeout(4000)
+        en_text = page.evaluate("""() => {
+          const clone = document.body.cloneNode(true);
+          clone.querySelector('#lang-toggle')?.remove();
+          return clone.innerText;
+        }""")
         lang_attr = page.get_attribute("html", "lang")
 
         # 中文模式
         page.goto(args.url + "/?lang=zh-CN", wait_until="domcontentloaded", timeout=30000)
-        page.wait_for_timeout(6000)
+        page.wait_for_timeout(4000)
         zh_text = page.evaluate("document.body.innerText")
-        zh_html = page.inner_html("body")
 
         # 按钮切换
         page.click("#lang-toggle")
