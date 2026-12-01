@@ -261,3 +261,44 @@ func TestDetectHostRoot(t *testing.T) {
 		t.Errorf("不存在的目录应返回空，得到 %q", got)
 	}
 }
+
+func TestReadPSIAndSwapPaging(t *testing.T) {
+	procDir := t.TempDir()
+	pressureDir := filepath.Join(procDir, "pressure")
+	if err := os.MkdirAll(pressureDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MON_PROC_ROOT", procDir)
+
+	if err := os.WriteFile(filepath.Join(pressureDir, "cpu"),
+		[]byte("some avg10=1.25 avg60=0.80 avg300=0.50 total=12345\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(procDir, "vmstat"),
+		[]byte("pswpin 100\npswpout 200\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	c := &linuxCollector{pageSize: 4096}
+	if got := c.readPSISomeAvg10("cpu"); got != 1.25 {
+		t.Errorf("PSI cpu 期望 1.25，得到 %v", got)
+	}
+	if got := c.readPSISomeAvg10("io"); got != 0 {
+		t.Errorf("缺失 PSI 文件应返回 0，得到 %v", got)
+	}
+
+	// 首次换页率应为 0
+	in0, out0 := c.collectSwapPaging(1.0)
+	if in0 != 0 || out0 != 0 {
+		t.Fatalf("首次换页率应为 0，得到 %v/%v", in0, out0)
+	}
+
+	if err := os.WriteFile(filepath.Join(procDir, "vmstat"),
+		[]byte("pswpin 110\npswpout 220\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	in1, out1 := c.collectSwapPaging(2.0)
+	if in1 != 20480 || out1 != 40960 {
+		t.Fatalf("二次换页率期望 20480/40960，得到 %v/%v", in1, out1)
+	}
+}

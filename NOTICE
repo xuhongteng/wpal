@@ -19,16 +19,11 @@ limitations under the License.
 
 Third-party components bundled in the released binary:
 
-Apache ECharts (web/vendor/echarts.min.js)
-  Copyright 2017-2025 The Apache Software Foundation
-  Licensed under the Apache License, Version 2.0
-  https://github.com/apache/echarts
-
 The Go standard library and the following Go modules are statically linked into
 the binary. Their licenses apply to those components:
 
+  github.com/coder/websocket             MIT
   github.com/shirou/gopsutil/v4          BSD-3-Clause
-  nhooyr.io/websocket                     ISC
   golang.org/x/sys                       BSD-3-Clause
   gopkg.in/yaml.v3                       MIT AND Apache-2.0
   golang.org/x/net (transitive)           BSD-3-Clause

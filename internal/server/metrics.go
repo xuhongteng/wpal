@@ -197,6 +197,12 @@ func formatPrometheusMetrics(snap *collector.Snapshot, cfg config.AgentConfig) [
 			writeSample(&buf, "wpal_disk_busy_ratio", globalLabels, map[string]string{"device": d.Name},
 				strconv.FormatFloat(d.Busy/100.0, 'f', 4, 64))
 		}
+
+		writeHeader(&buf, "wpal_disk_await_ms", "Average disk I/O wait latency in milliseconds", "gauge")
+		for _, d := range snap.Disk.IO {
+			writeSample(&buf, "wpal_disk_await_ms", globalLabels, map[string]string{"device": d.Name},
+				strconv.FormatFloat(d.AwaitMS, 'f', 2, 64))
+		}
 	}
 
 	// 6. 网络接口流量、错误丢包与 TCP 状态分布
@@ -273,18 +279,9 @@ func formatPrometheusMetrics(snap *collector.Snapshot, cfg config.AgentConfig) [
 	writeMetric("wpal_system_procs_blocked", "Number of processes blocked waiting for I/O", "gauge", float64(snap.Sys.ProcsBlocked), nil)
 	writeMetric("wpal_system_fd_used", "Number of allocated file descriptors", "gauge", float64(snap.Sys.FDUsed), nil)
 	writeMetric("wpal_system_fd_max", "Maximum number of file descriptors", "gauge", float64(snap.Sys.FDMax), nil)
-
-	// 8. 活跃告警状态
-	writeMetric("wpal_active_alerts", "Number of currently firing alerts", "gauge", float64(len(snap.ActiveAlerts)), nil)
-	if len(snap.ActiveAlerts) > 0 {
-		writeHeader(&buf, "wpal_alert_active", "Currently firing alert status (1 = active)", "gauge")
-		for _, a := range snap.ActiveAlerts {
-			writeSample(&buf, "wpal_alert_active", globalLabels, map[string]string{
-				"key":   a.Key,
-				"level": a.Level,
-			}, "1")
-		}
-	}
+	writeMetric("wpal_psi_cpu_some_avg10", "Linux PSI CPU some avg10 percentage", "gauge", snap.Sys.PSICPU, nil)
+	writeMetric("wpal_psi_memory_some_avg10", "Linux PSI memory some avg10 percentage", "gauge", snap.Sys.PSIMem, nil)
+	writeMetric("wpal_psi_io_some_avg10", "Linux PSI I/O some avg10 percentage", "gauge", snap.Sys.PSIIO, nil)
 
 	return buf.Bytes()
 }

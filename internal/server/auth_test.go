@@ -6,14 +6,12 @@ import (
 	"strings"
 	"testing"
 
-	"mon/internal/alerts"
-	"mon/internal/history"
 	"mon/internal/sampler"
 )
 
 func newTestAuthServer(token string) *Server {
-	smp := sampler.New(nil, 0, 0, nil, history.NewMemoryEventStore(10), alerts.New(nil))
-	return New(smp, nil, history.NewMemoryEventStore(10), testWebFS(), Options{
+	smp := sampler.New(nil, 0, 0, nil)
+	return New(smp, nil, testWebFS(), Options{
 		AuthToken: token,
 	})
 }
@@ -41,7 +39,7 @@ func TestAuthProtectsEndpointsExceptHealth(t *testing.T) {
 	}
 
 	// 2. 缺失或错误令牌访问受保护接口返回 401
-	for _, path := range []string{"/", "/api/snapshot", "/api/history", "/api/events", "/api/procs", "/metrics", "/ws/stream"} {
+	for _, path := range []string{"/", "/api/snapshot", "/api/history", "/api/procs", "/metrics", "/ws/stream"} {
 		rec := httptest.NewRecorder()
 		srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		if rec.Code != http.StatusUnauthorized {
@@ -69,7 +67,7 @@ func TestAuthProtectsEndpointsExceptHealth(t *testing.T) {
 		t.Errorf("Basic 鉴权失败: %d", recBasic.Code)
 	}
 
-	reqHeader := httptest.NewRequest(http.MethodGet, "/api/events", nil)
+	reqHeader := httptest.NewRequest(http.MethodGet, "/api/procs", nil)
 	reqHeader.Header.Set("X-Wpal-Token", secret)
 	recHeader := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(recHeader, reqHeader)

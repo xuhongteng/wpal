@@ -73,18 +73,19 @@ func (c *linuxCollector) collectIfaces(dt float64) []Iface {
 			txPPS = max0(float64(int64(c2.txPackets)-int64(p.txPackets)) / dt)
 		}
 		out = append(out, Iface{
-			Name:    name,
-			RxBPS:   rxBPS,
-			TxBPS:   txBPS,
-			RxPPS:   rxPPS,
-			TxPPS:   txPPS,
-			RxTotal: c2.rxBytes,
-			TxTotal: c2.txBytes,
-			ErrIn:   c2.errIn,
-			ErrOut:  c2.errOut,
-			DropIn:  c2.dropIn,
-			DropOut: c2.dropOut,
-			Virtual: virtual,
+			Name:      name,
+			RxBPS:     rxBPS,
+			TxBPS:     txBPS,
+			RxPPS:     rxPPS,
+			TxPPS:     txPPS,
+			RxTotal:   c2.rxBytes,
+			TxTotal:   c2.txBytes,
+			ErrIn:     c2.errIn,
+			ErrOut:    c2.errOut,
+			DropIn:    c2.dropIn,
+			DropOut:   c2.dropOut,
+			SpeedMbps: c.readNicSpeed(name),
+			Virtual:   virtual,
 		})
 	}
 	c.prevNet = cur
@@ -93,6 +94,31 @@ func (c *linuxCollector) collectIfaces(dt float64) []Iface {
 		return out[i].RxBPS+out[i].TxBPS > out[j].RxBPS+out[j].TxBPS
 	})
 	return out
+}
+
+// readNicSpeed 懒缓存读取 /sys/class/net/<name>/speed（单位 Mbps），虚拟网卡或未协商链路返回 0。
+func (c *linuxCollector) readNicSpeed(name string) int {
+	if c.nicSpeed == nil {
+		c.nicSpeed = map[string]int{}
+	}
+	if sp, ok := c.nicSpeed[name]; ok {
+		if sp > 0 {
+			return sp
+		}
+		return 0
+	}
+	b, err := os.ReadFile("/sys/class/net/" + name + "/speed")
+	if err != nil {
+		c.nicSpeed[name] = -1
+		return 0
+	}
+	v, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || v <= 0 {
+		c.nicSpeed[name] = -1
+		return 0
+	}
+	c.nicSpeed[name] = v
+	return v
 }
 
 // collectTCP 统计 TCP 连接状态分布（IPv4 + IPv6）。

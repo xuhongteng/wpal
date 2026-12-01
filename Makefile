@@ -1,15 +1,17 @@
 # Wpal Makefile
 #
 # 常用目标：
-#   make build      编译当前平台的二进制到 bin/
-#   make run        本地跑起来（默认 127.0.0.1:8891）
-#   make test       跑单元测试
-#   make verify     跑全部验收（A1/A2/A7）
-#   make release    用 goreleaser 出全平台包
-#   make cross      交叉编译全部目标平台
+#   make build        编译当前平台的二进制到 bin/wpal
+#   make build-noweb  编译无前端极简探针版到 bin/wpal-headless
+#   make run          本地跑起来（默认 127.0.0.1:8891）
+#   make test         跑单元测试
+#   make verify       跑全部验收（A1/A2/A7）
+#   make release      用 goreleaser 出全平台包
+#   make cross        交叉编译全部目标平台
 
 SHELL       := /bin/bash
 BIN         := bin/wpal
+BIN_NOWEB   := bin/wpal-headless
 PKG         := ./cmd/wpal
 VERSION     ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT      ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
@@ -19,26 +21,26 @@ LDFLAGS     := -s -w \
 	-X mon/internal/version.Commit=$(COMMIT) \
 	-X mon/internal/version.Date=$(DATE)
 
-# Go 环境：/tmp 是内存盘（1.9G），缓存一律放 $HOME 下
-export GOROOT  ?= $(HOME)/sdk/go
-export GOPATH  ?= $(HOME)/go
-export GOMODCACHE ?= $(GOPATH)/pkg/mod
-export GOCACHE ?= $(GOPATH)/.cache/go-build
-export GOTMPDIR ?= $(GOPATH)/tmp
-export GOPROXY  ?= https://goproxy.cn,direct
-export PATH := $(GOROOT)/bin:$(PATH)
+# 默认构建完全静态的零依赖二进制（关闭 cgo）；
+# 外部贡献者直接使用系统 PATH 中的 Go 工具链即可，无需绑定固定目录或代理。
 export CGO_ENABLED = 0
 
-.PHONY: all build run test vet lint fmt tidy verify verify-a1 verify-a2 verify-a7 \
+.PHONY: all build build-noweb run test vet lint fmt tidy verify verify-a1 verify-a2 verify-a7 \
         cross release clean docker help
 
 all: build
 
 ## build: 编译当前平台二进制
 build:
-	@mkdir -p bin $(GOTMPDIR)
+	@mkdir -p bin
 	go build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN) $(PKG)
 	@ls -lh $(BIN)
+
+## build-noweb: 编译无前端极简探针二进制（-tags noweb）
+build-noweb:
+	@mkdir -p bin
+	go build -tags noweb -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_NOWEB) $(PKG)
+	@ls -lh $(BIN_NOWEB)
 
 ## run: 本地启动服务
 run: build
@@ -52,6 +54,7 @@ test:
 ## vet: go vet
 vet:
 	go vet ./...
+	go vet -tags noweb ./...
 
 ## lint: golangci-lint（如未安装则跳过）
 lint:

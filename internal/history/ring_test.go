@@ -6,22 +6,7 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"mon/internal/collector"
 )
-
-// collectorEvent 造一条测试用事件。
-func collectorEvent(key string, v float64) collector.Event {
-	return collector.Event{
-		TS:     float64(time.Now().UnixNano()) / 1e9,
-		Key:    key,
-		Label:  "CPU 使用率",
-		Level:  "warning",
-		Status: "firing",
-		Value:  v,
-		Unit:   "%",
-	}
-}
 
 func TestRingAppendAndQuery(t *testing.T) {
 	dir := t.TempDir()
@@ -159,32 +144,6 @@ func TestRingFileSizeIsBounded(t *testing.T) {
 	maxSize := int64(headerSize + 32*recordSize)
 	if fi.Size() > maxSize {
 		t.Errorf("文件超出上限: %d > %d", fi.Size(), maxSize)
-	}
-}
-
-func TestEventStore(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "events.jsonl")
-
-	e, err := OpenEventStore(path, 3)
-	if err != nil {
-		t.Fatalf("打开失败: %v", err)
-	}
-	defer e.Close()
-
-	for i := 0; i < 5; i++ {
-		e.Add(collectorEvent("cpu", float64(i)))
-	}
-
-	recent := e.Recent(10)
-	if len(recent) != 3 {
-		t.Fatalf("应保留最近 3 条，得到 %d 条", len(recent))
-	}
-	if recent[0].Value != 4 {
-		t.Errorf("最新一条的值应为 4，得到 %v", recent[0].Value)
-	}
-	if e.Total() != 3 {
-		t.Errorf("总数应为 3，得到 %d", e.Total())
 	}
 }
 

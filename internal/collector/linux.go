@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -60,6 +61,16 @@ type linuxCollector struct {
 	pageSize  int64
 	uidNames  map[int]string
 	diskMajor map[string]bool // major:minor -> 整盘
+	nicSpeed  map[string]int  // 网卡名 -> 链路速率(Mbps)，负值表示已探测且不可用
+
+	// 主机静态画像在初始化时采集一次并缓存，避免每帧重复读盘解析。
+	osName    string
+	cpuModel  string
+	primaryIP string
+
+	prevSwapIn  uint64
+	prevSwapOut uint64
+	hasPrevSwap bool
 
 	// 温档（进程榜）缓存：到点才重新枚举，其余帧复用上次结果。
 	procAt          time.Time
@@ -86,11 +97,15 @@ func newCollector(opts Options) Collector {
 		prevProc:       map[int]procTimes{},
 		uidNames:       map[int]string{},
 		diskMajor:      map[string]bool{},
+		nicSpeed:       map[string]int{},
 		cachedProcs:    []Proc{},
 		cachedProcsMem: []Proc{},
 		pageSize:       int64(os.Getpagesize()),
 		prevAt:         time.Now(),
+		primaryIP:      detectPrimaryIP(),
 	}
+	c.osName = c.readOSName()
+	c.cpuModel = c.readCPUModel()
 	return c
 }
 
@@ -123,7 +138,7 @@ func (c *linuxCollector) Collect() (*Snapshot, error) {
 	// ---- 热档：每帧都采 ----
 	snap.Host = c.collectHost(now)
 	snap.CPU = c.collectCPU(now, dt)
-	snap.Mem = c.collectMem()
+	snap.Mem = c.collectMem(dt)
 	snap.Disk = c.collectDisk(dt)
 	snap.Net = c.collectNet(dt) // 只含网卡吞吐，TCP 由冷档补
 
@@ -192,11 +207,58 @@ func (c *linuxCollector) collectHost(now time.Time) Host {
 	return Host{
 		Hostname: hostname,
 		Kernel:   kernel,
+		OS:       c.osName,
+		Arch:     runtime.GOARCH,
+		IP:       c.primaryIP,
+		CPUModel: c.cpuModel,
 		Label:    c.opts.Label,
 		NodeID:   resolveNodeID(c.opts.NodeID, hostname),
 		Uptime:   uptime,
 		BootTime: float64(now.Unix()) - uptime,
 	}
+}
+
+func (c *linuxCollector) readOSName() string {
+	paths := []string{"/etc/os-release"}
+	if c.opts.HostRoot != "" {
+		paths = append([]string{filepath.Join(c.opts.HostRoot, "etc/os-release")}, paths...)
+	}
+	for _, p := range paths {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			if strings.HasPrefix(line, "PRETTY_NAME=") {
+				v := strings.TrimPrefix(line, "PRETTY_NAME=")
+				v = strings.Trim(strings.TrimSpace(v), `"'`)
+				if v != "" {
+					return v
+				}
+			}
+		}
+	}
+	return "Linux"
+}
+
+func (c *linuxCollector) readCPUModel() string {
+	f, err := os.Open(c.procPath("cpuinfo"))
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := sc.Text()
+		if strings.HasPrefix(line, "model name") || strings.HasPrefix(line, "Model") {
+			if parts := strings.SplitN(line, ":", 2); len(parts) == 2 {
+				if v := strings.TrimSpace(parts[1]); v != "" {
+					return v
+				}
+			}
+		}
+	}
+	return ""
 }
 
 func charsToString(ch []int8) string {
@@ -388,10 +450,10 @@ func physicalCores() int {
 
 // ---------------------------------------------------------------- 内存
 
-// collectMem 解析 /proc/meminfo。
+// collectMem 解析 /proc/meminfo 与 /proc/vmstat 换页计数。
 //
 // 口径与 psutil 一致：used = total - available，percent = (total-avail)/total 取 1 位小数。
-func (c *linuxCollector) collectMem() Mem {
+func (c *linuxCollector) collectMem(dt float64) Mem {
 	mems := map[string]uint64{}
 	f, err := os.Open(c.procPath("meminfo"))
 	if err != nil {
@@ -438,6 +500,7 @@ func (c *linuxCollector) collectMem() Mem {
 	if swapTotal > 0 {
 		swapPct = round1(float64(swapUsed) / float64(swapTotal) * 100)
 	}
+	swapInRate, swapOutRate := c.collectSwapPaging(dt)
 
 	return Mem{
 		Total:       float64(total),
@@ -452,7 +515,53 @@ func (c *linuxCollector) collectMem() Mem {
 		SwapUsed:    float64(swapUsed),
 		SwapFree:    float64(swapFree),
 		SwapPercent: swapPct,
+		SwapInRate:  swapInRate,
+		SwapOutRate: swapOutRate,
 	}
+}
+
+func (c *linuxCollector) collectSwapPaging(dt float64) (inRate, outRate float64) {
+	f, err := os.Open(c.procPath("vmstat"))
+	if err != nil {
+		return 0, 0
+	}
+	defer f.Close()
+
+	var pswpin, pswpout uint64
+	var gotIn, gotOut bool
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		fields := strings.Fields(sc.Text())
+		if len(fields) < 2 {
+			continue
+		}
+		switch fields[0] {
+		case "pswpin":
+			pswpin, _ = strconv.ParseUint(fields[1], 10, 64)
+			gotIn = true
+		case "pswpout":
+			pswpout, _ = strconv.ParseUint(fields[1], 10, 64)
+			gotOut = true
+		}
+		if gotIn && gotOut {
+			break
+		}
+	}
+	if !gotIn && !gotOut {
+		return 0, 0
+	}
+	if c.hasPrevSwap && dt > 0 {
+		if pswpin >= c.prevSwapIn {
+			inRate = round1(float64(pswpin-c.prevSwapIn) * float64(c.pageSize) / dt)
+		}
+		if pswpout >= c.prevSwapOut {
+			outRate = round1(float64(pswpout-c.prevSwapOut) * float64(c.pageSize) / dt)
+		}
+	}
+	c.prevSwapIn = pswpin
+	c.prevSwapOut = pswpout
+	c.hasPrevSwap = true
+	return inRate, outRate
 }
 
 // ---------------------------------------------------------------- 系统
@@ -485,5 +594,31 @@ func (c *linuxCollector) collectSys(threads int, cpu CPU) Sys {
 		FDMax:            fdMax,
 		Entropy:          entropy,
 		ProcessesStarted: started,
+		PSICPU:           c.readPSISomeAvg10("cpu"),
+		PSIMem:           c.readPSISomeAvg10("memory"),
+		PSIIO:            c.readPSISomeAvg10("io"),
 	}
+}
+
+// readPSISomeAvg10 解析 /proc/pressure/<kind> 首行的 some avg10 数值；
+// 内核未启用 PSI 时静默返回 0，保证老内核与容器兼容。
+func (c *linuxCollector) readPSISomeAvg10(kind string) float64 {
+	b, err := os.ReadFile(c.procPath("pressure", kind))
+	if err != nil {
+		return 0
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if !strings.HasPrefix(line, "some ") {
+			continue
+		}
+		for _, f := range strings.Fields(line) {
+			if strings.HasPrefix(f, "avg10=") {
+				v, err := strconv.ParseFloat(strings.TrimPrefix(f, "avg10="), 64)
+				if err == nil {
+					return round2(v)
+				}
+			}
+		}
+	}
+	return 0
 }

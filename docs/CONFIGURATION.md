@@ -18,15 +18,27 @@ Wpal 零配置即可运行。本页列出所有可调项。
 
 ## 命令行参数
 
+### 子命令
+
+- `wpal status`：在终端直接采样并输出本机实时资源摘要（支持 `--config`、`--top`、`--host-root`、`--wait`、`--json`）。
+
+### 服务参数
+
 | 参数 | 默认值 | 说明 |
 |---|---|---|
 | `--config <路径>` | – | YAML 配置文件路径 |
-| `--listen <地址>` | `127.0.0.1:8891` | 监听地址 |
+| `--listen <地址>` | `127.0.0.1:8891` | 监听地址（支持 TCP 或 `unix:///path.sock`） |
 | `--base-path <路径>` | – | 部署在子路径下，如 `/monitor` |
-| `--data-dir <目录>` | `data` | 历史与事件文件所在目录 |
+| `--data-dir <目录>` | `data` | 历史环形文件 `history.db` 所在目录 |
 | `--host-root <目录>` | – | 容器场景下的宿主根目录 |
 | `--label <名称>` | – | 覆盖展示用的主机名 |
 | `--top <n>` | `15` | 进程榜长度 |
+| `--no-server` | `false` | 关闭 HTTP/WS 服务，以零端口静默模式运行 |
+| `--no-ui` | `false` | 关闭内置 WebUI 看板，仅保留 API 与 `/metrics` |
+| `--token <令牌>` | – | 设置访问令牌，开启轻量鉴权 |
+| `--headless` | `false` | 以纯 Agent 探针模式运行（关闭 Web 看板与本地历史落盘） |
+| `--cluster <名称>` | – | 归属集群或分组名，自动注入指标标签 |
+| `--node-id <ID>` | – | 节点唯一标识（默认取 machine-id / hostname） |
 | `--dump` | – | 打印一次快照 JSON 后退出 |
 | `--dump-all` | – | 打印所有采样帧（JSON 数组）后退出 |
 | `--repeat <n>` | `1` | `--dump` 的采样轮数 |
@@ -39,15 +51,23 @@ Wpal 零配置即可运行。本页列出所有可调项。
 
 | 变量 | 对应配置 |
 |---|---|
+| `WPAL_SERVER_ENABLED` | `server.enabled` |
 | `WPAL_LISTEN` | `server.listen` |
+| `WPAL_WEB_UI` | `server.web_ui` |
 | `WPAL_BASE_PATH` | `server.base_path` |
+| `WPAL_AUTH_TOKEN` | `server.auth_token` |
 | `WPAL_INTERVAL` | `collect.interval` |
+| `WPAL_PROCESS_INTERVAL` | `collect.process_interval` |
+| `WPAL_SLOW_INTERVAL` | `collect.slow_interval` |
 | `WPAL_DATA_DIR` | `history.data_dir` |
 | `WPAL_RETAIN` | `history.retain` |
 | `WPAL_HOST_ROOT` | `collect.host_root` |
 | `WPAL_LABEL` | `collect.label` |
 | `WPAL_TOP_PROCESSES` | `collect.top_processes` |
 | `WPAL_VIRTUAL_NICS` | `collect.include_virtual_nics` |
+| `WPAL_HEADLESS` | `agent.headless` |
+| `WPAL_CLUSTER` | `agent.cluster` |
+| `WPAL_NODE_ID` | `agent.node_id` |
 
 ---
 
@@ -55,11 +75,16 @@ Wpal 零配置即可运行。本页列出所有可调项。
 
 ```yaml
 server:
+  enabled: true
   listen: "127.0.0.1:8891"
+  web_ui: true
   base_path: ""
+  auth_token: ""
 
 collect:
   interval: 1s
+  process_interval: 3s
+  slow_interval: 10s
   include_virtual_nics: false
   top_processes: 15
   host_root: ""
@@ -70,14 +95,6 @@ history:
   retain: 168h
   persist_interval: 10s
   data_dir: "/var/lib/wpal"
-
-alerts:
-  cpu:    { warn: 80,  crit: 93, hold: 30s, recover: 20s }
-  memory: { warn: 85,  crit: 94, hold: 20s, recover: 20s }
-  swap:   { warn: 50,  crit: 85, hold: 60s, recover: 30s }
-  inode:  { warn: 85,  crit: 95, hold: 60s, recover: 60s }
-  disk:   { warn: 80,  crit: 90, hold: 60s, recover: 60s }
-  load:   { warn: 1.5, crit: 3.0, hold: 45s, recover: 30s }
 ```
 
 时长用 Go 的写法：`s` / `m` / `h`（如 `30s`、`5m`、`168h`）。
@@ -90,17 +107,22 @@ alerts:
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `listen` | string | `127.0.0.1:8891` | 监听地址。除非有代理保护，否则请保持回环。 |
+| `enabled` | bool | `true` | 是否启动 HTTP/WebSocket 服务；设为 `false` 时以零端口静默模式运行，不占用任何端口。 |
+| `listen` | string | `127.0.0.1:8891` | 监听地址。支持 TCP 或 `unix:///run/wpal/wpal.sock`（零 TCP 端口占用）。除非有代理保护，否则请保持回环。 |
+| `web_ui` | bool | `true` | 是否挂载内置 Web 看板；设为 `false` 时仅提供 `/api/*` 与 `/metrics`。 |
 | `base_path` | string | `""` | 子路径前缀，如 `/monitor`，需与代理的路径处理一致。 |
+| `auth_token` | string | `""` | 访问令牌。非空时启用鉴权（支持 Bearer、Basic、`X-Wpal-Token` 与首跳 `?token=` Cookie）；`/api/health` 保持匿名探活。 |
 
 ### `collect`
 
 | 键 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
-| `interval` | duration | `1s` | 采样周期。越快越耗 CPU、越费流量。 |
+| `interval` | duration | `1s` | 热档采样周期（CPU/内存/磁盘/网卡吞吐）。越快越耗 CPU、越费流量。 |
+| `process_interval` | duration | `3s` | 温档采样周期（进程榜排名）。 |
+| `slow_interval` | duration | `10s` | 冷档采样周期（TCP 连接状态与线程数）。 |
 | `include_virtual_nics` | bool | `false` | 是否把 `docker0`/`veth*`/`br-*` 计入网络总量。 |
 | `top_processes` | int | `15` | CPU / 内存进程榜长度。 |
-| `host_root` | string | `""` | 容器场景下宿主根目录的挂载路径（如 `/host/root`）。 |
+| `host_root` | string | `""` | 容器场景下宿主根目录的挂载路径（留空时若存在 `/host/root` 会自动探测）。 |
 | `label` | string | `""` | 覆盖展示用的主机名。 |
 
 ### `history`
@@ -110,35 +132,12 @@ alerts:
 | `enabled` | bool | `true` | 关掉则完全不落盘。 |
 | `retain` | duration | `168h` | 历史留存时长。磁盘占用 ≈ `retain / persist_interval × 216 字节`。 |
 | `persist_interval` | duration | `10s` | 落盘周期。 |
-| `data_dir` | string | `data` | `history.db` 与 `events.jsonl` 所在目录。 |
+| `data_dir` | string | `data` | `history.db` 所在目录。 |
 
-### `alerts`
+### 插件与界面扩展点
 
-每条规则支持：
-
-| 键 | 含义 |
-|---|---|
-| `enabled` | 可选。写 `false` 可完全关闭该条规则，不必再塞假阈值 |
-| `warn` | 警告阈值（百分比；`load` 规则是倍数） |
-| `crit` | 严重阈值，必须 ≥ `warn` |
-| `hold` | 超过阈值需持续多久才触发 |
-| `recover` | 回落到阈值以下需持续多久才判定恢复 |
-
-关闭单条规则：
-
-```yaml
-alerts:
-  swap:
-    enabled: false
-```
-
-每条规则的状态机：
-
-```
-正常 ──持续 ≥ warn 达 hold──▶ warning
-warning ──≥ crit──▶ critical（立即触发）
-warning/critical ──持续 < warn 达 recover──▶ resolved
-```
+- **采集后处理钩子**：核心不在进程内硬编码告警规则，可通过 `sampler.OnSnapshot(fn)` 注册外部告警、指标外发或自定义流水线插件；生产环境推荐对接 Prometheus Alertmanager 规则。
+- **内置 UI 风格与布局**：WebUI 内置 `cyber-fluid`（赛博流体）、`holo-orbit`（全息星轨）、`quantum`（量子动态）、`kinetic-hud`（动能战术 HUD）四种大屏风格及 `bigscreen` / `compact` 两种布局（持久化于浏览器 `localStorage`），并可通过 `window.WpalTheme.registerSkin()` / `registerLayout()` 扩展。
 
 ### `agent`
 
@@ -213,22 +212,18 @@ scrape_configs:
 | 文件 | 内容 |
 |---|---|
 | `history.db` | 定长采样环形文件，体积与运行时长无关，恒定 |
-| `events.jsonl` | 追加写的告警事件日志，最多保留最近 500 条 |
 
-停服务后可以直接删，动时会重建。
+停服务后可以直接删，启动时会重建。
 
 ---
 
 ## 调优建议
 
 **更省内存 / 更省开销** —— 把 `collect.interval` 调到 `2s` 或 `5s`。
-采样是唯一的周期性开销，看板本身是空闲的。
+采样是唯一的周期性开销，看板本身在后台或暂停态会自动停止动画帧循环。
 
 **更省磁盘** —— 缩短 `history.retain`（例如 `24h` 代替 `168h`），或直接
 `history.enabled: false`。
-
-**减少告警噪音** —— 调高 `warn` 阈值。内置阈值偏保守，因为它对"持续高负载"
-也会告警，而不只是瞬时尖峰。
 
 **曲线更细腻** —— 把 `history.persist_interval` 调到 `5s`，历史分辨率更高
 （代价是文件更大）。

@@ -31,19 +31,17 @@ type Server struct {
 	opts    Options
 	sampler *sampler.Sampler
 	ring    *history.Ring
-	events  *history.EventStore
 	static  *staticHandler
 	ws      *wsHandler
 	mux     *http.ServeMux
 }
 
 // New 创建 HTTP 服务。
-func New(s *sampler.Sampler, ring *history.Ring, events *history.EventStore, webFS fs.FS, opts Options) *Server {
+func New(s *sampler.Sampler, ring *history.Ring, webFS fs.FS, opts Options) *Server {
 	srv := &Server{
 		opts:    opts,
 		sampler: s,
 		ring:    ring,
-		events:  events,
 		static:  newStaticHandler(webFS),
 		ws:      &wsHandler{sampler: s},
 		mux:     http.NewServeMux(),
@@ -92,7 +90,6 @@ func (s *Server) routes() {
 
 	s.mux.Handle(base+"/api/snapshot", s.withAuth(s.withHost(s.handleSnapshot)))
 	s.mux.Handle(base+"/api/history", s.withAuth(s.withHost(s.handleHistory)))
-	s.mux.Handle(base+"/api/events", s.withAuth(s.withHost(s.handleEvents)))
 	s.mux.Handle(base+"/api/procs", s.withAuth(s.withHost(s.handleProcs)))
 	s.mux.Handle(base+"/metrics", s.withAuth(s.withHost(s.handleMetrics)))
 	s.mux.Handle(base+"/ws/stream", s.withAuth(http.HandlerFunc(s.ws.ServeWS)))
@@ -179,21 +176,6 @@ func (s *Server) handleProcs(w http.ResponseWriter, r *http.Request) {
 		primary = byMem
 	}
 	writeJSON(w, map[string]any{"procs": primary, "procs_mem": byMem})
-}
-
-// handleEvents 返回告警事件流（倒序）。
-func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
-	limit := 100
-	if v := r.URL.Query().Get("limit"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= 500 {
-			limit = n
-		}
-	}
-	evs := s.events.Recent(limit)
-	if evs == nil {
-		evs = []collector.Event{}
-	}
-	writeJSON(w, map[string]any{"events": evs, "total": s.events.Total()})
 }
 
 // historyRanges 是支持的时间范围档位（秒）。

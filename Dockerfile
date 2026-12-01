@@ -1,6 +1,6 @@
 # 多阶段构建：编译阶段带 Go 工具链，运行阶段只留静态二进制。
 #
-# 产物基于 scratch，最终镜像只有二进制 + CA 证书，约 12 MB。
+# 产物基于 scratch，最终镜像只有二进制 + CA 证书，约 10 MB（传 GO_TAGS=noweb 可进一步缩减）。
 
 # ---- build stage ----
 FROM golang:1.23-alpine AS builder
@@ -10,11 +10,11 @@ ARG COMMIT=none
 ARG DATE=unknown
 ARG TARGETOS
 ARG TARGETARCH
+ARG GO_TAGS=""
 
-# 默认走国内 Go 模块代理；proxy.golang.org 在部分网络环境下不可达。
-# 需要直连官方源时可传 --build-arg GOPROXY=https://proxy.golang.org,direct
-ARG GOPROXY=https://goproxy.cn,direct
-ARG GOSUMDB=sum.golang.google.cn
+# 默认走官方 Go 模块代理；网络受限环境可通过 --build-arg GOPROXY=https://goproxy.cn,direct 覆盖
+ARG GOPROXY=https://proxy.golang.org,direct
+ARG GOSUMDB=sum.golang.org
 ENV GOPROXY=${GOPROXY} \
     GOSUMDB=${GOSUMDB} \
     GOFLAGS=-mod=mod \
@@ -29,7 +29,7 @@ RUN go mod download
 COPY . .
 
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} \
-    go build -trimpath \
+    go build -tags "${GO_TAGS}" -trimpath \
       -ldflags "-s -w \
         -X mon/internal/version.Version=${VERSION} \
         -X mon/internal/version.Commit=${COMMIT} \

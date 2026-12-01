@@ -22,11 +22,11 @@ Wpal 是一个服务器监控看板，交付形态是**一个静态二进制文�
 
 | | |
 |---|---|
-| **二进制体积** | 7 MB（全平台，静态链接，无 cgo） |
+| **二进制体积** | 约 6.7 MB（Linux amd64，静态链接，无 cgo）；`-tags noweb` 约 6.5 MB |
 | **空闲内存** | Linux 约 11.5 MB / macOS 约 17 MB RSS（实测，见下方说明） |
-| **依赖** | 无——前端已嵌入二进制 |
+| **依赖** | 无——原生 Canvas 看板已嵌入二进制（可选 `noweb` 剥离前端） |
 | **存储** | 固定大小的环形文件，磁盘占用不会增长 |
-| **刷新** | 每秒采样一次，WebSocket 推送 |
+| **刷新** | 每秒采样一次，WebSocket 推送；支持零端口静默模式与 `wpal status` 终端速览 |
 
 > 内存口径说明：Go 运行时基线与常驻代码页在 macOS 上明显高于 Linux。
 > 同一台机器实测：裸 Go `net/http` 服务约 9.9 MB，Wpal Headless 约 17 MB，
@@ -36,12 +36,15 @@ Wpal 是一个服务器监控看板，交付形态是**一个静态二进制文�
 
 ## 特性
 
-- **实时看板** —— CPU（含每核）、内存、Swap、磁盘、网络、进程排行
+- **科幻大屏实时看板** —— 原生 Canvas 2D 零依赖视觉核与流光引擎，内置 **4 套科幻风格**（赛博流体 / 全息星轨 / 量子动态 / 动能战术 HUD）与 **2 套布局**（全景大屏 / 紧凑运维）；进程排障转为顶部按钮按需侧滑呼出
+- **WebUI 可按需开关** —— 支持 `--no-ui` 仅暴露 `/metrics` 与 API、`--no-server` 零端口静默采集、以及 `unix://` Domain Socket 零 TCP 端口监听
+- **终端速览** —— `wpal status` 无需守护进程即可在 SSH 终端直接查看健康摘要
 - **WebSocket 推送** —— 全局只有一个采样循环，所有客户端共享同一帧数据
-- **阈值告警** —— 6 条内置规则，看板内标红 + 事件流记录
+- **插件化扩展钩子** —— 采集与看板聚焦纯粹遥测，提供 `Sampler.OnSnapshot` 钩子与声明式 `WpalTheme` 注册表供外部告警/主题插件接入
+- **Prometheus 接入** —— 原生导出 `/metrics` 指标，支持 `--headless` 纯探针形态与多维集群标签
+- **可选轻量鉴权** —— `--token` / `server.auth_token` 一键开启令牌校验（默认关闭，保持零配置体验）
 - **历史回看** —— 默认留存 7 天，环形文件定长不增长；5 分钟到 7 天任意档位回放
 - **中英双语** —— 默认中文，一键切英文
-- **零配置** —— 开箱即用，不写配置文件也能跑
 - **随处可跑** —— 裸机 / systemd / launchd / Windows 服务 / Docker / `curl | sh`
 
 ---
@@ -77,17 +80,14 @@ wpal
 ### macOS
 
 ```bash
-brew install wpal
-wpal
+curl -fsSL https://raw.githubusercontent.com/xuhongteng/wpal/main/packaging/scripts/install.sh | sh
 ```
+
+或从[发布页](https://github.com/xuhongteng/wpal/releases)下载对应架构的 `.tar.gz` 压缩包，解压后运行 `./wpal`（或 `./wpal status`）。
 
 ### Windows
 
-```powershell
-winget install wpal
-```
-
-或下载 `wpal_1.0.0_windows_amd64.zip` 后运行 `wpal.exe`。
+从[发布页](https://github.com/xuhongteng/wpal/releases)下载 `wpal_<version>_windows_amd64.zip`，解压后直接运行 `wpal.exe`（或 `wpal.exe status`）。
 
 ### Docker
 
@@ -100,7 +100,7 @@ docker run -d --name wpal \
 ```
 
 `--pid host` 与 `--network host` 让容器能看到**宿主机**的进程与网卡；
-只读挂载 `/` 则让它读到真实的挂载表与分区容量。
+只读挂载 `/` 到 `/host/root` 时会自动识别并读取宿主机真实挂载表与分区容量（也可显式传 `--host-root` 指定其他路径）。
 
 ### 安装包
 
@@ -120,28 +120,25 @@ Wpal 开箱即用。需要定制时，在 `/etc/wpal/config.yaml`（Linux）
 
 ```yaml
 server:
-  listen: "127.0.0.1:8891"
-  base_path: ""            # 部署在子路径下时填写，例如 /monitor
+  enabled: true
+  listen: "127.0.0.1:8891"   # 支持 "unix:///run/wpal/wpal.sock" 零 TCP 端口监听
+  web_ui: true               # false 时不挂载 Web 看板，仅提供 API 与 /metrics
+  base_path: ""              # 部署在子路径下时填写，例如 /monitor
+  auth_token: ""             # 可选：设置访问令牌开启轻量鉴权
 
 collect:
   interval: 1s
+  process_interval: 3s
+  slow_interval: 10s
   include_virtual_nics: false
   top_processes: 15
-  host_root: ""            # 容器场景：指向挂载进来的宿主根目录
+  host_root: ""              # 容器场景：指向挂载进来的宿主根目录
 
 history:
   enabled: true
-  retain: 168h            # 7 天
+  retain: 168h               # 7 天
   persist_interval: 10s
   data_dir: "/var/lib/wpal"
-
-alerts:
-  cpu:    { warn: 80,  crit: 93, hold: 30s, recover: 20s }
-  memory: { warn: 85,  crit: 94, hold: 20s, recover: 20s }
-  swap:   { warn: 50,  crit: 85, hold: 60s, recover: 30s }
-  disk:   { warn: 80,  crit: 90, hold: 60s, recover: 60s }
-  inode:  { warn: 85,  crit: 95, hold: 60s, recover: 60s }
-  load:   { warn: 1.5, crit: 3.0, hold: 45s, recover: 30s }
 ```
 
 所有配置项也可用环境变量（`WPAL_LISTEN`、`WPAL_DATA_DIR` …）
@@ -179,11 +176,11 @@ alerts:
 
 | 路径 | 说明 |
 |---|---|
-| `GET /api/health` | 健康检查 |
+| `GET /api/health` | 健康检查（即使开启鉴权也保持匿名可达） |
 | `GET /api/snapshot` | 当前快照（走缓存，不会重新采集） |
 | `GET /api/history?range=1h` | 历史序列（`5m`/`1h`/`6h`/`24h`/`7d`） |
-| `GET /api/events?limit=100` | 告警事件流，最新在前 |
 | `GET /api/procs?sort=mem` | 按需拉取进程明细 |
+| `GET /metrics` | Prometheus 文本指标导出（`node_exporter` 命名约定） |
 | `WS /ws/stream` | 实时帧，每秒一帧 |
 
 ---
@@ -193,10 +190,11 @@ alerts:
 ```bash
 git clone https://github.com/xuhongteng/wpal.git
 cd wpal
-make build      # 产出 ./bin/wpal
-make test       # 单元测试
-make cross      # 交叉编译全部目标平台
-make release    # goreleaser：全平台包 + 校验和 + SBOM
+make build       # ./bin/wpal（完整版）
+make build-noweb # ./bin/wpal-headless（无前端极简探针版）
+make test        # 单元测试
+make cross       # 交叉编译全部目标平台
+make release     # goreleaser：全平台包 + 校验和 + SBOM
 ```
 
 需要 Go 1.23 及以上。`make help` 可查看全部目标。

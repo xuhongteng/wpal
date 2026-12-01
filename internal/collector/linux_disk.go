@@ -26,6 +26,7 @@ type diskCounter struct {
 	readBytes, writeBytes uint64
 	readCount, writeCount uint64
 	readTime, writeTime   uint64
+	inFlight              uint64
 }
 
 // collectDisk 采集分区容量与设备 IO 速率。
@@ -231,6 +232,10 @@ func (c *linuxCollector) collectDiskIO(dt float64) []DiskIO {
 			continue
 		}
 		atoi := func(i int) uint64 { v, _ := strconv.ParseUint(parts[i], 10, 64); return v }
+		var inFlight uint64
+		if len(parts) >= 12 {
+			inFlight = atoi(11)
+		}
 		cur[name] = diskCounter{
 			readBytes:  atoi(5) * 512,
 			writeBytes: atoi(9) * 512,
@@ -238,6 +243,7 @@ func (c *linuxCollector) collectDiskIO(dt float64) []DiskIO {
 			writeCount: atoi(7),
 			readTime:   atoi(6),
 			writeTime:  atoi(10),
+			inFlight:   inFlight,
 		}
 	}
 
@@ -247,17 +253,24 @@ func (c *linuxCollector) collectDiskIO(dt float64) []DiskIO {
 		if !ok {
 			continue
 		}
+		dReadCount := int64(c2.readCount) - int64(p.readCount)
+		dWriteCount := int64(c2.writeCount) - int64(p.writeCount)
 		readBPS := float64(int64(c2.readBytes)-int64(p.readBytes)) / dt
 		writeBPS := float64(int64(c2.writeBytes)-int64(p.writeBytes)) / dt
-		readIOPS := float64(int64(c2.readCount)-int64(p.readCount)) / dt
-		writeIOPS := float64(int64(c2.writeCount)-int64(p.writeCount)) / dt
+		readIOPS := float64(dReadCount) / dt
+		writeIOPS := float64(dWriteCount) / dt
 		busy := 0.0
+		awaitMS := 0.0
 		dTime := float64(int64(c2.readTime)-int64(p.readTime)) +
 			float64(int64(c2.writeTime)-int64(p.writeTime))
 		if dTime > 0 {
 			busy = dTime / 1000.0 / dt * 100.0
 			if busy > 100 {
 				busy = 100
+			}
+			dIOs := dReadCount + dWriteCount
+			if dIOs > 0 {
+				awaitMS = round2(dTime / float64(dIOs))
 			}
 		}
 		out = append(out, DiskIO{
@@ -267,6 +280,8 @@ func (c *linuxCollector) collectDiskIO(dt float64) []DiskIO {
 			ReadIOPS:  max0(readIOPS),
 			WriteIOPS: max0(writeIOPS),
 			Busy:      round2(busy),
+			AwaitMS:   awaitMS,
+			InFlight:  c2.inFlight,
 		})
 	}
 	c.prevDisk = cur

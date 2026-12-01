@@ -80,9 +80,6 @@ func fullTestSnapshot() *collector.Snapshot {
 			FDUsed:       1234,
 			FDMax:        65536,
 		},
-		ActiveAlerts: []collector.ActiveAlert{
-			{Key: "cpu", Level: "warning", Value: 85.0},
-		},
 	}
 }
 
@@ -114,7 +111,6 @@ func TestFormatPrometheusMetrics(t *testing.T) {
 		"# HELP wpal_disk_busy_ratio",
 		"# HELP wpal_net_tcp_connections",
 		"# HELP wpal_system_fd_used",
-		"# HELP wpal_alert_active",
 	} {
 		if !strings.Contains(text, expectedHeader) {
 			t.Errorf("缺少 Prometheus 头声明: %q", expectedHeader)
@@ -145,7 +141,6 @@ func TestFormatPrometheusMetrics(t *testing.T) {
 		`wpal_disk_busy_ratio{cluster="k8s-prod-bj",device="sda",env="production",instance="node-c2-01",tier="backend"} 0.2500`,
 		`wpal_net_tcp_connections{cluster="k8s-prod-bj",env="production",instance="node-c2-01",state="ESTABLISHED",tier="backend"} 42`,
 		`wpal_system_fd_used{cluster="k8s-prod-bj",env="production",instance="node-c2-01",tier="backend"} 1234`,
-		`wpal_alert_active{cluster="k8s-prod-bj",env="production",instance="node-c2-01",key="cpu",level="warning",tier="backend"} 1`,
 	} {
 		if !strings.Contains(text, snippet) {
 			t.Errorf("缺少预期指标样本 %q", snippet)

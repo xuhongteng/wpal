@@ -9,6 +9,25 @@
 
 ## [未发布]
 
+### 新增
+
+- 原生 Canvas 零依赖图表与大屏视觉引擎（`web/chart.js`、`web/hero.js`），移除 1.0 MB `echarts.min.js`，并新增 `-tags noweb` 无前端极简探针构建目标。
+- 内置四套科幻大屏视觉皮肤（`赛博流体` / `全息星轨` / `量子动态` / `动能战术 HUD`）与两套驾驶舱布局（`全景大屏` / `紧凑运维`），基于声明式注册中心 `web/themes.js`，方便后续以插件形式扩展自定义皮肤。
+- 进程监控转为顶部按钮按需滑出抽屉（关闭时不渲染 DOM），移除主页内置告警与硬件画像面板，聚焦核心遥测态势。
+- `server.enabled`（`--no-server`）零端口静默模式与 `server.web_ui`（`--no-ui`）独立开关，支持完全不占端口或仅暴露 API 与 `/metrics`。
+- 支持 `unix://` Domain Socket 监听与退出清理。
+- 支持可选轻量访问令牌鉴权（`server.auth_token` / `--token`），保持 `/api/health` 匿名探活。
+- 采样器新增 `Sampler.OnSnapshot` 插件扩展钩子；全面移除内置硬编码告警引擎、`events.jsonl` 与 Webhook，改由上层插件或 Prometheus 外部规则承接告警。
+- 新增 `wpal status` 终端快速摘要子命令。
+- 原生 Prometheus `/metrics` 导出与 `--headless` 纯探针模式，补齐 `iowait`/`steal`/inode/IOPS/TCP/FD 等指标并严格按指标族分组输出。
+
+### 修复与优化
+
+- Linux 采集器实现 `SkipProcessDetails` 轻量计数路径、两阶段 Top-N 进程详情补全、网卡首帧去尖刺与 `/host/root` 自动探测。
+- 前端所有动态渲染内容补充 HTML 转义防御 DOM XSS；静态资源服务按 `Accept-Encoding` 协商 gzip，首页占位符改为启动时预替换缓存。
+- 环形历史存储改用 `RWMutex` 缩小锁粒度，并在留存容量变化时自动迁移历史记录。
+- 修复 `packaging/scripts/install.sh` 的最新版本解析、SHA256 校验与 systemd `ExecStart` 路径替换，移除 `Makefile` 与 `Dockerfile` 对个人本机路径或特定代理的硬绑定。
+
 ## [1.0.0] - 2026-10-27
 
 ### 新增

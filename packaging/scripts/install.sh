@@ -5,7 +5,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/xuhongteng/wpal/main/packaging/scripts/install.sh | sh
 #
 # 环境变量：
-#   WPAL_VERSION   指定版本（默认最新 release）
+#   WPAL_VERSION   指定版本（默认最新 release，如 1.0.0）
 #   WPAL_PREFIX    安装前缀（默认 /usr/local）
 #   WPAL_REPO      GitHub 仓库（默认 xuhongteng/wpal）
 
@@ -22,26 +22,57 @@ case "$(uname -s)" in
 esac
 
 case "$(uname -m)" in
-    x86_64|amd64) ARCH=amd64 ;;
+    x86_64|amd64)  ARCH=amd64 ;;
     aarch64|arm64) ARCH=arm64 ;;
-    armv7l) ARCH=arm ;;
-    i386|i686) ARCH=386 ;;
+    i386|i686)     ARCH=386 ;;
     *) echo "不支持的架构: $(uname -m)" >&2; exit 1 ;;
 esac
 
-if [ "$VERSION" = "latest" ]; then
-    URL="https://github.com/${REPO}/releases/latest/download/wpal_latest_${OS}_${ARCH}.tar.gz"
-else
-    URL="https://github.com/${REPO}/releases/download/v${VERSION}/wpal_${VERSION}_${OS}_${ARCH}.tar.gz"
+if [ "$OS" = "darwin" ] && [ "$ARCH" = "386" ]; then
+    echo "不支持的平台组合: darwin/386" >&2
+    exit 1
 fi
+
+if [ "$VERSION" = "latest" ]; then
+    LATEST_URL="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest")"
+    VERSION="${LATEST_URL##*/v}"
+    if [ -z "$VERSION" ] || [ "$VERSION" = "$LATEST_URL" ]; then
+        echo "无法自动解析最新版本号，请设置 WPAL_VERSION=x.y.z 后重试" >&2
+        exit 1
+    fi
+else
+    VERSION="${VERSION#v}"
+fi
+
+ARCHIVE="wpal_${VERSION}_${OS}_${ARCH}.tar.gz"
+BASE_URL="https://github.com/${REPO}/releases/download/v${VERSION}"
+URL="${BASE_URL}/${ARCHIVE}"
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 echo "下载 $URL"
-curl -fsSL "$URL" -o "$TMP/wpal.tar.gz"
+curl -fsSL "$URL" -o "$TMP/${ARCHIVE}"
+curl -fsSL "${BASE_URL}/checksums.txt" -o "$TMP/checksums.txt"
 
-tar -xzf "$TMP/wpal.tar.gz" -C "$TMP"
+EXPECTED="$(awk -v f="${ARCHIVE}" '$2 == f {print $1; exit}' "$TMP/checksums.txt")"
+[ -n "$EXPECTED" ] || { echo "checksums.txt 中未找到 ${ARCHIVE}" >&2; exit 1; }
+
+if command -v sha256sum >/dev/null 2>&1; then
+    ACTUAL="$(sha256sum "$TMP/${ARCHIVE}" | awk '{print $1}')"
+elif command -v shasum >/dev/null 2>&1; then
+    ACTUAL="$(shasum -a 256 "$TMP/${ARCHIVE}" | awk '{print $1}')"
+else
+    echo "缺少 sha256sum 或 shasum，无法校验安装包完整性" >&2
+    exit 1
+fi
+
+if [ "$ACTUAL" != "$EXPECTED" ]; then
+    echo "SHA256 校验失败: 期望 ${EXPECTED}，实际 ${ACTUAL}" >&2
+    exit 1
+fi
+
+tar -xzf "$TMP/${ARCHIVE}" -C "$TMP"
 
 BIN="$TMP/wpal"
 [ -f "$BIN" ] || { echo "压缩包内未找到 wpal 可执行文件" >&2; exit 1; }
@@ -52,10 +83,13 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 echo "安装到 $PREFIX/bin/wpal"
+mkdir -p "$PREFIX/bin"
 install -m 0755 "$BIN" "$PREFIX/bin/wpal"
 
 if [ "$OS" = "linux" ] && [ -d /etc/systemd/system ]; then
-    install -m 0644 "$TMP/systemd/wpal.service" /etc/systemd/system/wpal.service
+    sed "s|ExecStart=/usr/bin/wpal|ExecStart=${PREFIX}/bin/wpal|" \
+        "$TMP/systemd/wpal.service" > /etc/systemd/system/wpal.service
+    chmod 0644 /etc/systemd/system/wpal.service
 
     if ! id wpal >/dev/null 2>&1; then
         useradd --system --no-create-home --shell /usr/sbin/nologin wpal

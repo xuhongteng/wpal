@@ -1,7 +1,7 @@
-// Package sampler 负责周期性采集、落盘、告警判定与广播。
+// Package sampler 负责周期性采集、历史落盘、快照广播与插件钩子分发。
 //
-// 关键设计：全局只有一个采样循环，所有客户端共享同一帧数据。
-// 因此客户端数量增加时，采集开销不变，只有广播成本线性增长（可忽略）。
+// 关键设计：全局只有一个采样循环，所有客户端与插件共享同一帧数据。
+// 因此订阅方增加时，采集开销保持恒定。
 package sampler
 
 import (
@@ -11,10 +11,12 @@ import (
 	"sync"
 	"time"
 
-	"mon/internal/alerts"
 	"mon/internal/collector"
 	"mon/internal/history"
 )
+
+// SnapshotHook 是供后续告警、异常检测或远端推送插件接入的快照回调。
+type SnapshotHook func(*collector.Snapshot)
 
 // Sampler 是采样与广播中心。
 type Sampler struct {
@@ -22,25 +24,22 @@ type Sampler struct {
 	interval time.Duration
 	persist  time.Duration
 	ring     *history.Ring
-	events   *history.EventStore
-	engine   *alerts.Engine
-	notifier alerts.Notifier
 
 	mu      sync.RWMutex
 	latest  *collector.Snapshot
 	rawJSON []byte
+	hooks   []SnapshotHook
 
 	subMu sync.Mutex
 	subs  map[int]*Subscriber
 	nextS int
 
-	// coreTruncWarned 保证「逐核数超过历史存储上限」只告警一次。
+	// coreTruncWarned 保证「逐核数超过历史存储上限」只提示一次。
 	coreTruncWarned bool
 }
 
 // New 创建采样器。
-func New(col collector.Collector, interval, persist time.Duration,
-	ring *history.Ring, events *history.EventStore, engine *alerts.Engine) *Sampler {
+func New(col collector.Collector, interval, persist time.Duration, ring *history.Ring) *Sampler {
 	if interval <= 0 {
 		interval = time.Second
 	}
@@ -49,16 +48,19 @@ func New(col collector.Collector, interval, persist time.Duration,
 	}
 	return &Sampler{
 		col: col, interval: interval, persist: persist,
-		ring: ring, events: events, engine: engine,
+		ring: ring,
 		subs: map[int]*Subscriber{},
 	}
 }
 
-// SetNotifier 设置告警事件外发通知器（可选）。
-func (s *Sampler) SetNotifier(n alerts.Notifier) {
+// OnSnapshot 注册快照订阅钩子（供外部告警或扩展插件接入，不耦合采集层）。
+func (s *Sampler) OnSnapshot(fn SnapshotHook) {
+	if fn == nil {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.notifier = n
+	s.hooks = append(s.hooks, fn)
 }
 
 // Run 启动采样循环，直到 ctx 被取消。
@@ -88,27 +90,11 @@ func (s *Sampler) Run(ctx context.Context) {
 			}
 			now := time.Now()
 
-			// 逐核数超过历史存储能力时明确告警一次，避免逐核序列被静默截断
+			// 逐核数超过历史存储能力时明确提示一次，避免逐核序列被静默截断
 			if !s.coreTruncWarned && s.ring != nil && snap.CPU.Cores > history.MaxPerCore {
 				s.coreTruncWarned = true
 				log.Printf("提示: 本机 %d 个逻辑核超过历史存储上限 %d，逐核历史只保留前 %d 个（实时帧不受影响）",
 					snap.CPU.Cores, history.MaxPerCore, history.MaxPerCore)
-			}
-
-			// 告警判定
-			events := s.engine.Update(snap, now)
-			for i, ev := range events {
-				events[i] = s.events.Add(ev)
-			}
-			snap.Events = events
-			snap.ActiveAlerts = s.engine.Active(snap)
-			if len(events) > 0 {
-				s.mu.RLock()
-				notifier := s.notifier
-				s.mu.RUnlock()
-				if notifier != nil {
-					notifier.Notify(snap, events)
-				}
 			}
 
 			// 落盘（按需降频）
@@ -118,13 +104,18 @@ func (s *Sampler) Run(ctx context.Context) {
 				lastPersist = now
 			}
 
-			// 广播
+			// 广播并分发插件钩子
 			if raw, err := json.Marshal(snap); err == nil {
 				s.mu.Lock()
 				s.latest = snap
 				s.rawJSON = raw
+				hooks := append([]SnapshotHook(nil), s.hooks...)
 				s.mu.Unlock()
+
 				s.broadcast(raw)
+				for _, fn := range hooks {
+					fn(snap)
+				}
 			}
 		}
 	}
@@ -148,8 +139,6 @@ func (s *Sampler) LatestJSON() []byte {
 //
 // 只保留「最新一帧」的语义：新帧覆盖未取走的旧帧，
 // 因此慢客户端不会把整条链路拖慢，也永远不会反压采样循环。
-// 相比原来的有界通道，这里由接收方独占取帧，
-// 不存在「发送端把发给客户端的帧自己消费掉」的怪异行为。
 type Subscriber struct {
 	mu     sync.Mutex
 	frame  []byte

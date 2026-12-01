@@ -34,9 +34,8 @@ type asset struct {
 
 // staticHandler 提供前端静态资源。
 //
-// 所有文件在启动时读入内存并 gzip 压缩：前端约 1.1 MB（其中 ECharts 占 1 MB），
-// 压缩后约 380 KB，直接省下约 700 KB 常驻内存；
-// 对支持 gzip 的客户端直接下发压缩字节，对不支持的客户端（如原始 curl）按需解压。
+// 所有文件在启动时读入内存并 gzip 压缩：移除第三方图表库后前端资源总计约 100 KB，
+// 压缩后仅约 25 KB；对支持 gzip 的客户端直接下发压缩字节，对不支持的客户端（如原始 curl）按需解压。
 type staticHandler struct {
 	files     map[string]asset
 	buildID   string

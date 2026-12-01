@@ -6,14 +6,10 @@ import (
 	"testing"
 
 	"mon/internal/collector"
-	"mon/internal/config"
 )
 
-func TestRenderStatusHealthyAndAlerts(t *testing.T) {
-	cfg := config.Default()
-	rules := buildRules(cfg)
-
-	healthy := &collector.Snapshot{
+func TestRenderStatusSummary(t *testing.T) {
+	snap := &collector.Snapshot{
 		Host: collector.Host{Hostname: "srv-01", Kernel: "6.8.0", Uptime: 90061},
 		CPU: collector.CPU{
 			Total: 18.5, Cores: 4, Load1: 0.42, Load5: 0.35, Load15: 0.28,
@@ -40,24 +36,11 @@ func TestRenderStatusHealthyAndAlerts(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	renderStatus(&buf, healthy, rules, 5)
+	renderStatus(&buf, snap, 5)
 	out := buf.String()
-	for _, want := range []string{"srv-01", "18.5%", "eth0", "#42", "Health: OK"} {
+	for _, want := range []string{"srv-01", "18.5%", "eth0", "#42", "tcp 15"} {
 		if !strings.Contains(out, want) {
-			t.Errorf("正常摘要缺少 %q:\n%s", want, out)
-		}
-	}
-
-	// 超阈场景应显示 WARN / CRIT 列表
-	hot := *healthy
-	hot.CPU.Total = 95.0
-	hot.Mem.Percent = 88.0
-	buf.Reset()
-	renderStatus(&buf, &hot, rules, 5)
-	hotOut := buf.String()
-	for _, want := range []string{"[CRIT]", "[WARN]", "95.0%", "88.0%"} {
-		if !strings.Contains(hotOut, want) {
-			t.Errorf("告警摘要缺少 %q:\n%s", want, hotOut)
+			t.Errorf("终端摘要缺少 %q:\n%s", want, out)
 		}
 	}
 }

@@ -19,15 +19,27 @@ editing files.
 
 ## Command line flags
 
+### Subcommands
+
+- `wpal status`: sample and print an instant host health summary in the terminal without starting a daemon (supports `--config`, `--top`, `--host-root`, `--wait`, `--json`).
+
+### Server flags
+
 | Flag | Default | Description |
 |---|---|---|
 | `--config <path>` | – | path to a YAML config file |
-| `--listen <addr>` | `127.0.0.1:8891` | listen address |
+| `--listen <addr>` | `127.0.0.1:8891` | listen address (`TCP` or `unix:///path.sock`) |
 | `--base-path <path>` | – | deploy under a sub-path, e.g. `/monitor` |
-| `--data-dir <dir>` | `data` | directory for history and event files |
+| `--data-dir <dir>` | `data` | directory for `history.db` ring file |
 | `--host-root <dir>` | – | host root when running in a container |
 | `--label <name>` | – | override the displayed host name |
 | `--top <n>` | `15` | number of entries in the process tables |
+| `--no-server` | `false` | disable the HTTP/WS server and run in zero-port silent mode |
+| `--no-ui` | `false` | disable the embedded WebUI dashboard (keep API and `/metrics`) |
+| `--token <secret>` | – | set access token for lightweight HTTP/WS authentication |
+| `--headless` | `false` | run as headless probe agent (no WebUI, no disk history) |
+| `--cluster <name>` | – | cluster label attached to exported metrics |
+| `--node-id <id>` | – | unique node identifier |
 | `--dump` | – | print one snapshot as JSON and exit |
 | `--dump-all` | – | print every sampled frame as a JSON array and exit |
 | `--repeat <n>` | `1` | number of frames for `--dump` |
@@ -40,15 +52,23 @@ editing files.
 
 | Variable | Maps to |
 |---|---|
+| `WPAL_SERVER_ENABLED` | `server.enabled` |
 | `WPAL_LISTEN` | `server.listen` |
+| `WPAL_WEB_UI` | `server.web_ui` |
 | `WPAL_BASE_PATH` | `server.base_path` |
+| `WPAL_AUTH_TOKEN` | `server.auth_token` |
 | `WPAL_INTERVAL` | `collect.interval` |
+| `WPAL_PROCESS_INTERVAL` | `collect.process_interval` |
+| `WPAL_SLOW_INTERVAL` | `collect.slow_interval` |
 | `WPAL_DATA_DIR` | `history.data_dir` |
 | `WPAL_RETAIN` | `history.retain` |
 | `WPAL_HOST_ROOT` | `collect.host_root` |
 | `WPAL_LABEL` | `collect.label` |
 | `WPAL_TOP_PROCESSES` | `collect.top_processes` |
 | `WPAL_VIRTUAL_NICS` | `collect.include_virtual_nics` |
+| `WPAL_HEADLESS` | `agent.headless` |
+| `WPAL_CLUSTER` | `agent.cluster` |
+| `WPAL_NODE_ID` | `agent.node_id` |
 
 ---
 
@@ -56,11 +76,16 @@ editing files.
 
 ```yaml
 server:
+  enabled: true
   listen: "127.0.0.1:8891"
+  web_ui: true
   base_path: ""
+  auth_token: ""
 
 collect:
   interval: 1s
+  process_interval: 3s
+  slow_interval: 10s
   include_virtual_nics: false
   top_processes: 15
   host_root: ""
@@ -71,14 +96,6 @@ history:
   retain: 168h
   persist_interval: 10s
   data_dir: "/var/lib/wpal"
-
-alerts:
-  cpu:    { warn: 80,  crit: 93, hold: 30s, recover: 20s }
-  memory: { warn: 85,  crit: 94, hold: 20s, recover: 20s }
-  swap:   { warn: 50,  crit: 85, hold: 60s, recover: 30s }
-  inode:  { warn: 85,  crit: 95, hold: 60s, recover: 60s }
-  disk:   { warn: 80,  crit: 90, hold: 60s, recover: 60s }
-  load:   { warn: 1.5, crit: 3.0, hold: 45s, recover: 30s }
 ```
 
 Durations accept Go's syntax: `s`, `m`, `h` (`30s`, `5m`, `168h`).
@@ -91,17 +108,22 @@ Durations accept Go's syntax: `s`, `m`, `h` (`30s`, `5m`, `168h`).
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `listen` | string | `127.0.0.1:8891` | Listen address. Keep it on loopback unless a proxy protects it. |
+| `enabled` | bool | `true` | Enable HTTP/WebSocket server. Set `false` for zero-port silent mode. |
+| `listen` | string | `127.0.0.1:8891` | Listen address. Supports TCP or `unix:///run/wpal/wpal.sock` (zero TCP port usage). Keep TCP on loopback unless behind a proxy. |
+| `web_ui` | bool | `true` | Mount embedded WebUI dashboard. Set `false` to expose only `/api/*` and `/metrics`. |
 | `base_path` | string | `""` | Sub-path prefix, e.g. `/monitor`. Must match the proxy's path handling. |
+| `auth_token` | string | `""` | Optional access token (Bearer, Basic, `X-Wpal-Token`, or `?token=` Cookie exchange). `/api/health` remains anonymous. |
 
 ### `collect`
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `interval` | duration | `1s` | Sampling period. Faster means more CPU and more traffic. |
+| `interval` | duration | `1s` | Hot-tier sampling period (CPU/memory/disk/network throughput). Faster means more CPU and traffic. |
+| `process_interval` | duration | `3s` | Warm-tier sampling period (process rankings). |
+| `slow_interval` | duration | `10s` | Cold-tier sampling period (TCP states and thread counts). |
 | `include_virtual_nics` | bool | `false` | Include `docker0` / `veth*` / `br-*` in network totals. |
 | `top_processes` | int | `15` | Length of the CPU and memory process tables. |
-| `host_root` | string | `""` | Path to the mounted host root in a container (e.g. `/host/root`). |
+| `host_root` | string | `""` | Path to the mounted host root in a container (auto-detected if `/host/root` exists). |
 | `label` | string | `""` | Overrides the displayed host name. |
 
 ### `history`
@@ -111,35 +133,12 @@ Durations accept Go's syntax: `s`, `m`, `h` (`30s`, `5m`, `168h`).
 | `enabled` | bool | `true` | Disable to run without writing anything to disk. |
 | `retain` | duration | `168h` | How much history to keep. Disk usage ≈ `retain / persist_interval × 216 bytes`. |
 | `persist_interval` | duration | `10s` | How often a sample is written to disk. |
-| `data_dir` | string | `data` | Where `history.db` and `events.jsonl` live. |
+| `data_dir` | string | `data` | Where `history.db` lives. |
 
-### `alerts`
+### Plugin & UI Extension Hooks
 
-Each rule accepts:
-
-| Key | Meaning |
-|---|---|
-| `enabled` | Optional. Set to `false` to turn the rule off entirely instead of faking a threshold |
-| `warn` | Warning threshold (percentage, or a multiplier for `load`) |
-| `crit` | Critical threshold; must be ≥ `warn` |
-| `hold` | How long the value must stay above the threshold before firing |
-| `recover` | How long it must stay below the threshold before the alert resolves |
-
-To disable a single rule:
-
-```yaml
-alerts:
-  swap:
-    enabled: false
-```
-
-The state machine per rule:
-
-```
-normal ──value ≥ warn for `hold`──▶ warning
-warning ──value ≥ crit──▶ critical (fires immediately)
-warning/critical ──value < warn for `recover`──▶ resolved
-```
+- **Post-snapshot Go hook**: Wpal keeps alerting out of the core binary. External plugins or alerting pipelines can subscribe via `sampler.OnSnapshot(fn)`, or pair `/metrics` with Prometheus Alertmanager rules.
+- **Built-in WebUI styles & layouts**: Ships with `cyber-fluid`, `holo-orbit`, `quantum`, and `kinetic-hud` styles alongside `bigscreen` and `compact` layouts (persisted in `localStorage`), extensible via `window.WpalTheme.registerSkin()` and `registerLayout()`.
 
 ### `agent`
 
@@ -214,22 +213,18 @@ Unavailable metrics are reported as `0`; they never abort a snapshot.
 | File | Contents |
 |---|---|
 | `history.db` | fixed-size ring of samples; size is constant regardless of uptime |
-| `events.jsonl` | append-only alert event log, trimmed to the most recent 500 entries |
 
-Both can be deleted while the service is stopped; they are recreated on start.
+It can be deleted while the service is stopped and is recreated on start.
 
 ---
 
 ## Tuning notes
 
 **Lower memory / less overhead** — raise `collect.interval` to `2s` or `5s`.
-Sampling is the only recurring cost; the dashboard itself is idle.
+Sampling is the only recurring cost; dashboard animation loops automatically pause in background tabs or paused/replay mode.
 
 **Less disk** — shorten `history.retain` (e.g. `24h` instead of `168h`) or set
 `history.enabled: false`.
-
-**Fewer alerts** — raise the `warn` thresholds. The built-ins are deliberately
-conservative because they also fire on sustained load, not just spikes.
 
 **Smoother charts** — lower `history.persist_interval` to `5s` for finer
 history resolution (at the cost of a larger file).

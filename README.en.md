@@ -22,11 +22,11 @@ dashboard in the browser — no Python, no Node, no container runtime, no databa
 
 | | |
 |---|---|
-| **Binary size** | 7 MB (all platforms, static, no cgo) |
+| **Binary size** | ~6.7 MB (Linux amd64, static, no cgo); ~6.5 MB with `-tags noweb` |
 | **Idle memory** | ~11.5 MB RSS on Linux, ~17 MB on macOS (measured; see note below) |
-| **Dependencies** | none — the web UI is embedded in the binary |
+| **Dependencies** | none — native Canvas dashboard embedded (optional `noweb` build tag) |
 | **Datastore** | bounded ring file on disk, never grows |
-| **Refresh** | 1 s sampling, streamed over WebSocket |
+| **Refresh** | 1 s sampling, WebSocket push, optional zero-port daemon, and `wpal status` CLI |
 
 > Memory note: the Go runtime baseline and resident code pages are noticeably
 > higher on macOS than on Linux. On one machine we measured a bare Go
@@ -37,12 +37,15 @@ dashboard in the browser — no Python, no Node, no container runtime, no databa
 
 ## Features
 
-- **Live dashboard** — CPU (per core), memory, swap, disks, network, top processes
+- **Sci-fi bigscreen dashboard** — zero-dependency native Canvas 2D visual engine with **4 built-in styles** (Cyber Fluid, Holographic Orbit, Quantum Dynamic, Kinetic Data HUD) and **2 layouts** (Bigscreen / Compact Ops), plus an on-demand Process Drawer
+- **Toggleable WebUI & zero-port mode** — disable only the UI (`--no-ui`) to keep `/metrics` + API, disable the HTTP server completely (`--no-server`), or bind a `unix://` domain socket
+- **CLI quick view** — `wpal status` prints an instant host health summary right in SSH without a daemon
 - **WebSocket streaming** — one shared sampling loop, all clients get the same frame
-- **Threshold alerts** — six built-in rules, highlighted in the dashboard with an event stream
+- **Plugin-ready hooks** — telemetry-focused core with `Sampler.OnSnapshot` Go hook and declarative `WpalTheme` registry for future alerting or custom UI plugins
+- **Prometheus exporter** — native `/metrics` endpoint, `--headless` probe mode, and cluster/custom labels
+- **Optional auth** — `--token` / `server.auth_token` enables lightweight token protection (disabled by default)
 - **History** — 7 days by default in a bounded on-disk ring file; instant replay from 5 min to 7 days
 - **Bilingual UI** — Chinese by default, English one click away
-- **Zero configuration** — sensible defaults, runs with no config file at all
 - **Runs anywhere** — bare metal, systemd, launchd, Windows Service, Docker, or `curl | sh`
 
 ---
@@ -79,17 +82,14 @@ The dashboard is then available at <http://127.0.0.1:8891/>.
 ### macOS
 
 ```bash
-brew install wpal
-wpal
+curl -fsSL https://raw.githubusercontent.com/xuhongteng/wpal/main/packaging/scripts/install.sh | sh
 ```
+
+Or download the `.tar.gz` archive from [releases](https://github.com/xuhongteng/wpal/releases) and run `./wpal` (or `./wpal status`).
 
 ### Windows
 
-```powershell
-winget install wpal
-```
-
-Or download `wpal_1.0.0_windows_amd64.zip`, run `wpal.exe`.
+Download `wpal_<version>_windows_amd64.zip` from [releases](https://github.com/xuhongteng/wpal/releases) and run `wpal.exe` (or `wpal.exe status`).
 
 ### Docker
 
@@ -102,7 +102,9 @@ docker run -d --name wpal \
 ```
 
 `--pid host` and `--network host` let the container observe the *host's*
-processes and interfaces; the read-only `/` mount gives it the real mount table.
+processes and interfaces; mounting `/` read-only at `/host/root` is
+automatically detected so Wpal reads the real host mount table and disk usage
+(or pass `--host-root` for a custom path).
 
 ### Packages
 
@@ -124,33 +126,30 @@ Wpal works out of the box. To customise, drop a YAML file at
 
 ```yaml
 server:
-  listen: "127.0.0.1:8891"
-  base_path: ""            # deploy under a sub-path, e.g. /monitor
+  enabled: true
+  listen: "127.0.0.1:8891"   # supports "unix:///run/wpal/wpal.sock" for zero TCP port usage
+  web_ui: true               # set false to disable WebUI and serve only API + /metrics
+  base_path: ""              # deploy under a sub-path, e.g. /monitor
+  auth_token: ""             # optional bearer/basic/cookie token
 
 collect:
   interval: 1s
+  process_interval: 3s
+  slow_interval: 10s
   include_virtual_nics: false
   top_processes: 15
-  host_root: ""            # container: point at the mounted host root
+  host_root: ""              # container: point at the mounted host root
 
 history:
   enabled: true
-  retain: 168h            # 7 days
+  retain: 168h               # 7 days
   persist_interval: 10s
   data_dir: "/var/lib/wpal"
-
-alerts:
-  cpu:    { warn: 80,  crit: 93, hold: 30s, recover: 20s }
-  memory: { warn: 85,  crit: 94, hold: 20s, recover: 20s }
-  swap:   { warn: 50,  crit: 85, hold: 60s, recover: 30s }
-  disk:   { warn: 80,  crit: 90, hold: 60s, recover: 60s }
-  inode:  { warn: 85,  crit: 95, hold: 60s, recover: 60s }
-  load:   { warn: 1.5, crit: 3.0, hold: 45s, recover: 30s }
 ```
 
 Every value can also be set via environment variable (`WPAL_LISTEN`,
 `WPAL_DATA_DIR`, …) or command line flag. See
-[docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+[docs/CONFIGURATION.en.md](docs/CONFIGURATION.en.md).
 
 ---
 
@@ -185,11 +184,11 @@ whole snapshot.
 
 | Endpoint | Description |
 |---|---|
-| `GET /api/health` | health check |
+| `GET /api/health` | health check (always anonymous even when auth is enabled) |
 | `GET /api/snapshot` | current snapshot (served from cache, never re-collects) |
 | `GET /api/history?range=1h` | history series (`5m`/`1h`/`6h`/`24h`/`7d`) |
-| `GET /api/events?limit=100` | alert event stream, newest first |
 | `GET /api/procs?sort=mem` | process details on demand |
+| `GET /metrics` | Prometheus text exposition (`node_exporter` conventions) |
 | `WS /ws/stream` | live frames, one per second |
 
 ---
@@ -199,10 +198,11 @@ whole snapshot.
 ```bash
 git clone https://github.com/xuhongteng/wpal.git
 cd wpal
-make build      # ./bin/wpal
-make test       # unit tests
-make cross      # cross-compile every target
-make release    # goreleaser: all packages + checksums + SBOM
+make build       # ./bin/wpal (full dashboard)
+make build-noweb # ./bin/wpal-headless (-tags noweb, no embedded frontend)
+make test        # unit tests
+make cross       # cross-compile every target
+make release     # goreleaser: all packages + checksums + SBOM
 ```
 
 Requires Go 1.23 or newer. `make help` lists every target.

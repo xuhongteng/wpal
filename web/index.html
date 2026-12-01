@@ -1,285 +1,283 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="light">
+<html lang="zh-CN" data-skin="cyber-fluid" data-theme="dark" data-layout="bigscreen">
 <head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Wpal 监控</title>
-<meta name="description" content="Wpal - 轻量级跨平台服务器资源监控看板，单个静态二进制、零运行时依赖。" />
-<link rel="stylesheet" href="static/style.css?v=__BUILD__" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-i18n="app.title">Wpal 监控</title>
+  <link rel="stylesheet" href="static/style.css?v=__BUILD__">
 </head>
 <body>
+  <!-- 皮肤级环境背景与战术扫描纹层 -->
+  <div class="ambient-bg" aria-hidden="true"></div>
+  <div class="grid-overlay" aria-hidden="true"></div>
 
-<div class="macos-desktop">
-
-  <!-- ── macOS 原生 App 视窗容器 ── -->
-  <div class="macos-window">
-
-    <!-- ── macOS 统一标题栏（Unified Title & Toolbar） ── -->
-    <header class="macos-titlebar top">
-      <div class="traffic-lights">
-        <span class="tl-btn close"></span>
-        <span class="tl-btn minimize"></span>
-        <span class="tl-btn zoom"></span>
+  <!-- 科幻大屏梯形页眉导航栏 -->
+  <header class="hud-header">
+    <div class="hud-wing hud-wing-left">
+      <div class="node-pill" id="node-pill">
+        <span class="node-host" id="node-host">--</span>
+        <span class="node-meta" id="node-meta">--</span>
       </div>
 
-      <div class="window-title-group">
-        <span class="dot" id="dot"></span>
-        <span class="win-title" data-i18n="app.title">Wpal 监控</span>
-        <span class="host-badge mono" id="host-name">—</span>
+      <div class="status-badge" id="status-badge">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="status-label" data-i18n="status.live">实时</span>
       </div>
 
-      <div class="titlebar-center">
-        <!-- 苹果胶囊状态指示 -->
-        <div class="macos-pill-status status" id="status">
-          <span class="st-dot"></span>
-          <span class="st-text" id="v-text">系统正常</span>
-          <span class="st-sep">·</span>
-          <span class="st-sub" id="v-sub">运行顺畅</span>
-        </div>
+      <div class="seg-group" id="range-group" role="group" aria-label="Time range">
+        <button class="seg active" data-range="live" data-i18n="nav.live">实时</button>
+        <button class="seg" data-range="5m" data-i18n="nav.5m">5m</button>
+        <button class="seg" data-range="1h" data-i18n="nav.1h">1h</button>
+        <button class="seg" data-range="6h" data-i18n="nav.6h">6h</button>
+        <button class="seg" data-range="24h" data-i18n="nav.24h">24h</button>
+        <button class="seg" data-range="7d" data-i18n="nav.7d">7d</button>
+      </div>
+    </div>
+
+    <div class="hud-crest">
+      <div class="crest-stripes crest-stripes-l" aria-hidden="true"></div>
+      <div class="crest-core">
+        <span class="crest-brand">WPAL</span>
+        <span class="crest-sep" aria-hidden="true">·</span>
+        <span class="crest-sub" data-i18n="app.bigscreen">大屏监控系统</span>
+      </div>
+      <div class="crest-stripes crest-stripes-r" aria-hidden="true"></div>
+    </div>
+
+    <div class="hud-wing hud-wing-right">
+      <button class="btn-hud" id="pause-btn" type="button">
+        <svg class="icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3" y="2.5" width="3.5" height="11" rx="1"/><rect x="9.5" y="2.5" width="3.5" height="11" rx="1"/></svg>
+        <span id="pause-label" data-i18n="nav.pause">暂停</span>
+      </button>
+
+      <button class="btn-hud" id="proc-drawer-toggle" type="button" aria-expanded="false" aria-controls="proc-drawer">
+        <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h7"/></svg>
+        <span data-i18n="drawer.procs.btn">进程</span>
+        <span class="btn-badge" id="proc-badge">0</span>
+      </button>
+
+      <div class="picker" id="skin-picker">
+        <button class="btn-hud picker-btn" id="skin-btn" type="button" aria-haspopup="menu" aria-expanded="false">
+          <span class="skin-dot-preview" id="skin-dot" aria-hidden="true"></span>
+          <span class="picker-label" id="skin-current">赛博流体</span>
+          <svg class="caret" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 4.5l3 3 3-3"/></svg>
+        </button>
+        <div class="picker-menu" id="skin-menu" role="menu"></div>
       </div>
 
-      <div class="titlebar-right">
-        <!-- macOS 分段控制器 -->
-        <div class="macos-segmented" id="ranges">
-          <button type="button" data-range="live" class="on" data-i18n="nav.live">实时</button>
-          <button type="button" data-range="5m" data-i18n="nav.5m">5m</button>
-          <button type="button" data-range="1h" data-i18n="nav.1h">1h</button>
-          <button type="button" data-range="24h" data-i18n="nav.24h">24h</button>
-          <button type="button" data-range="7d" data-i18n="nav.7d">7d</button>
+      <button class="btn-hud" id="layout-toggle" type="button" title="Layout">
+        <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="2" y="2.5" width="5" height="5" rx="0.8"/><rect x="9" y="2.5" width="5" height="5" rx="0.8"/><rect x="2" y="8.8" width="12" height="4.8" rx="0.8"/></svg>
+        <span id="layout-label" data-i18n="layout.bigscreen">全景大屏</span>
+      </button>
+
+      <button class="btn-hud btn-lang" id="lang-toggle" type="button">中/EN</button>
+
+      <span class="clock-val" id="clock">--:--:--</span>
+    </div>
+  </header>
+
+  <main class="cockpit">
+    <!-- 状态提示条 -->
+    <div class="banner banner-err hidden" id="conn-banner" role="alert">
+      <span data-i18n="status.disconnected">WebSocket 连接已断开，正在尝试重连…</span>
+    </div>
+    <div class="banner banner-warn hidden" id="pause-banner">
+      <span id="pause-banner-text"></span>
+      <button class="btn-mini" id="resume-inline" type="button" data-i18n="nav.resume">恢复</button>
+    </div>
+    <div class="banner banner-info hidden" id="history-banner">
+      <span id="history-banner-text"></span>
+      <button class="btn-mini" id="back-live" type="button" data-i18n="nav.back_live">返回实时</button>
+    </div>
+
+    <!-- 上半区：左翼（仪表与核心拓扑）| 中央视觉核 | 右翼（存储与网络细节） -->
+    <section class="deck-top">
+      <div class="wing wing-left">
+        <article class="hud-card card-gauges" id="card-gauges">
+          <header class="card-head">
+            <span class="card-title" data-i18n="card.gauges">核心算力与内存</span>
+            <span class="card-meta" id="gauges-meta">--</span>
+          </header>
+          <div class="viz-box viz-gauges">
+            <canvas id="viz-gauges"></canvas>
+          </div>
+          <div class="kpi-mini-grid">
+            <div class="metric kpi-mini">
+              <span class="m-label" data-i18n="metric.cpu">CPU</span>
+              <span class="m-val" id="kpi-cpu">--%</span>
+              <span class="m-sub" id="kpi-cpu-sub">--</span>
+            </div>
+            <div class="metric kpi-mini">
+              <span class="m-label" data-i18n="metric.memory">RAM</span>
+              <span class="m-val" id="kpi-mem">--%</span>
+              <span class="m-sub" id="kpi-mem-sub">--</span>
+            </div>
+            <div class="metric kpi-mini">
+              <span class="m-label" data-i18n="metric.disk">磁盘</span>
+              <span class="m-val" id="kpi-disk">--%</span>
+              <span class="m-sub" id="kpi-disk-sub">--</span>
+            </div>
+            <div class="metric kpi-mini">
+              <span class="m-label" data-i18n="metric.network">网络</span>
+              <span class="m-val m-val-sm" id="kpi-net">--</span>
+              <span class="m-sub" id="kpi-net-sub">--</span>
+            </div>
+          </div>
+        </article>
+
+        <article class="hud-card card-coreviz" id="card-core-viz">
+          <header class="card-head">
+            <span class="card-title" data-i18n="card.coreviz">负载拓扑与核心态</span>
+            <span class="card-meta" id="cores-meta">--</span>
+          </header>
+          <div class="viz-box viz-cores">
+            <canvas id="viz-cores"></canvas>
+          </div>
+          <div class="core-grid" id="core-grid"></div>
+        </article>
+      </div>
+
+      <!-- 中央实时数据驱动视觉核 -->
+      <section class="hero-stage hud-card" id="hero-stage">
+        <div class="hero-top-bar">
+          <span class="hero-title" id="hero-title" data-i18n="hero.title.cyber_fluid">赛博流体 · 实时算力场</span>
+          <span class="hero-uptime" id="uptime-val">--</span>
         </div>
 
-        <div class="window-actions">
-          <!-- macOS 控制中心：活跃进程滑出抽屉按钮 -->
-          <button type="button" class="macos-icon-btn proc-drawer-btn" id="proc-drawer-toggle" data-i18n-title="drawer.procs.title">
-            <span class="btn-activity-icon">⚡</span>
-            <span class="btn-activity-text" data-i18n="drawer.procs.btn">进程</span>
-          </button>
-          <!-- macOS 系统事件与通知抽屉按钮 -->
-          <button type="button" class="macos-icon-btn event-drawer-btn" id="event-drawer-toggle" data-i18n-title="drawer.events.title">
-            <span class="btn-event-icon">🔔</span>
-            <span class="btn-event-text" data-i18n="drawer.events.btn">事件</span>
-            <span class="event-badge-count" id="event-count">0</span>
-          </button>
-          <button type="button" class="macos-icon-btn" id="theme-toggle" data-i18n-title="top.theme">
-            <span class="theme-icon">🌙</span>
-          </button>
-          <button type="button" class="macos-icon-btn" id="lang-toggle" title="Language">
-            <span>🌐</span> <span id="lang-label">中</span>
-          </button>
+        <div class="hero-canvas-wrap">
+          <canvas id="hero-canvas"></canvas>
         </div>
 
-        <div class="macos-sys-meta mono">
-          <span class="uptime-tag"><i class="up-ico"></i><span id="uptime">—</span></span>
-          <span class="clock-tag" id="clock">—</span>
+        <div class="hero-bottom-bar">
+          <span id="hero-sys-meta">--</span>
+          <span id="hero-tcp-meta">--</span>
         </div>
+      </section>
+
+      <div class="wing wing-right">
+        <article class="hud-card card-storage" id="card-storage">
+          <header class="card-head">
+            <span class="card-title" data-i18n="card.storage">存储水位与块 I/O</span>
+            <span class="card-meta" id="disk-panel-meta">--</span>
+          </header>
+          <div class="detail-scroll">
+            <div class="sub-label" data-i18n="disk.parts">挂载分区与 Inode</div>
+            <div class="detail-rows" id="disk-rows"></div>
+            <div class="sub-label sub-label-gap" id="disk-io-label" data-i18n="disk.io.devs">块设备 (IOPS / Busy / Await)</div>
+            <div class="detail-rows" id="disk-io-list"></div>
+          </div>
+        </article>
+
+        <article class="hud-card card-network" id="card-network">
+          <header class="card-head">
+            <span class="card-title" data-i18n="card.network">网络流量与连接态</span>
+            <span class="card-meta" id="net-panel-meta">--</span>
+          </header>
+          <div class="detail-scroll">
+            <div class="detail-rows" id="net-rows"></div>
+            <div class="tcp-strip" id="tcp-strip"></div>
+            <div class="mem-mini-rows" id="mem-rows"></div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- 下半区：4 路同步实时流光曲线 / 战术频谱柱 -->
+    <section class="deck-bottom" id="panel-grid">
+      <article class="hud-card chart-panel" id="panel-cpu">
+        <header class="panel-head">
+          <span class="panel-title" data-i18n="panel.cpu">CPU 算力趋势</span>
+          <div class="legend-inline">
+            <span class="lg-item"><i class="lg-dot dot-cpu"></i><span data-i18n="lg.user">用户</span></span>
+            <span class="lg-item"><i class="lg-dot dot-sys"></i><span data-i18n="lg.system">内核</span></span>
+          </div>
+          <span class="panel-meta" id="cpu-panel-meta">--</span>
+        </header>
+        <div class="chart-box" id="chart-cpu"></div>
+      </article>
+
+      <article class="hud-card chart-panel" id="panel-mem">
+        <header class="panel-head">
+          <span class="panel-title" data-i18n="panel.mem">内存与交换区</span>
+          <div class="legend-inline">
+            <span class="lg-item"><i class="lg-dot dot-mem"></i>RAM</span>
+            <span class="lg-item"><i class="lg-dot dot-swap"></i><span data-i18n="lg.swap">Swap</span></span>
+          </div>
+          <span class="panel-meta" id="mem-panel-meta">--</span>
+        </header>
+        <div class="chart-box" id="chart-mem"></div>
+      </article>
+
+      <article class="hud-card chart-panel" id="panel-disk">
+        <header class="panel-head">
+          <span class="panel-title" data-i18n="panel.disk">磁盘读写吞吐</span>
+          <div class="legend-inline">
+            <span class="lg-item"><i class="lg-dot dot-read"></i><span data-i18n="lg.read">读</span></span>
+            <span class="lg-item"><i class="lg-dot dot-write"></i><span data-i18n="lg.write">写</span></span>
+          </div>
+          <span class="panel-meta" id="disk-chart-meta">--</span>
+        </header>
+        <div class="chart-box" id="chart-disk"></div>
+      </article>
+
+      <article class="hud-card chart-panel" id="panel-net">
+        <header class="panel-head">
+          <span class="panel-title" data-i18n="panel.net">网络双向流量</span>
+          <div class="legend-inline">
+            <span class="lg-item"><i class="lg-dot dot-rx"></i>RX</span>
+            <span class="lg-item"><i class="lg-dot dot-tx"></i>TX</span>
+          </div>
+          <span class="panel-meta" id="net-chart-meta">--</span>
+        </header>
+        <div class="chart-box" id="chart-net"></div>
+      </article>
+    </section>
+
+    <footer class="footbar">
+      <span id="st-meta">--</span>
+      <span id="build">__VERSION__</span>
+    </footer>
+  </main>
+
+  <!-- 按需滑出的实时进程排障抽屉 -->
+  <div class="drawer-backdrop hidden" id="drawer-backdrop"></div>
+  <aside class="drawer hidden" id="proc-drawer" role="dialog" aria-modal="true" aria-labelledby="proc-drawer-title">
+    <header class="drawer-head">
+      <div class="drawer-title-group">
+        <h2 id="proc-drawer-title" data-i18n="drawer.procs.title">实时进程排障表</h2>
+        <span class="drawer-count" id="proc-drawer-count">0</span>
+      </div>
+      <div class="drawer-tools">
+        <input type="search" id="proc-search" class="search-input" data-i18n-placeholder="search.procs" placeholder="搜索进程名、PID、用户或命令行...">
+        <button class="btn-hud" id="proc-drawer-close" type="button" data-i18n="drawer.close">关闭 (Esc)</button>
       </div>
     </header>
-
-    <!-- ── 视窗内容主体：2×2 四宫格全景实时监控矩阵 ── -->
-    <div class="macos-body">
-      <div class="macos-quad-grid" id="metrics">
-
-        <!-- 象限 1 (左上)：CPU 算力与核心负载 -->
-        <div class="quad-card metric" data-metric="cpu" id="metric-cpu">
-          <div class="quad-head">
-            <div class="qh-left">
-              <span class="quad-indicator" style="background:var(--mac-blue)"></span>
-              <div class="qh-title-group">
-                <span class="quad-title m-label" data-i18n="stage.tab.cpu">CPU 算力与核心</span>
-                <span class="quad-sub mono" id="cpu-sub">0.4 · 4核</span>
-              </div>
-            </div>
-            <div class="qh-right m-val">
-              <span class="quad-num mono" id="cpu-val">—</span><i class="unit">%</i>
-            </div>
-          </div>
-          <div class="quad-chart-wrap">
-            <div class="chart quad-chart" id="chart-cpu"></div>
-          </div>
-          <div class="quad-footer">
-            <div class="qf-bar">
-              <span class="qf-label" data-i18n="cores.title">4 核心微矩阵</span>
-              <span class="mono qf-note" id="cores-note">—</span>
-            </div>
-            <div class="cores" id="cores"></div>
-          </div>
-        </div>
-
-        <!-- 象限 2 (右上)：内存与 Swap 水位 -->
-        <div class="quad-card metric" data-metric="mem" id="metric-mem">
-          <div class="quad-head">
-            <div class="qh-left">
-              <span class="quad-indicator" style="background:var(--mac-purple)"></span>
-              <div class="qh-title-group">
-                <span class="quad-title m-label" data-i18n="stage.tab.memory">内存与交换区</span>
-                <span class="quad-sub mono" id="mem-sub">—</span>
-              </div>
-            </div>
-            <div class="qh-right m-val">
-              <span class="quad-num mono" id="mem-val">—</span><i class="unit">%</i>
-            </div>
-          </div>
-          <div class="quad-chart-wrap">
-            <div class="chart quad-chart" id="chart-mem"></div>
-          </div>
-          <div class="quad-footer">
-            <div class="qf-bar">
-              <span class="qf-label" data-i18n="card.memory">内存细项水位</span>
-            </div>
-            <div class="rows quad-rows" id="mem-rows"></div>
-          </div>
-        </div>
-
-        <!-- 象限 3 (左下)：网络流量与双向吞吐 -->
-        <div class="quad-card metric" data-metric="net" id="metric-net">
-          <div class="quad-head">
-            <div class="qh-left">
-              <span class="quad-indicator" style="background:var(--mac-green)"></span>
-              <div class="qh-title-group">
-                <span class="quad-title m-label" data-i18n="stage.tab.network">网络双向吞吐</span>
-                <span class="quad-sub mono" id="net-sub">—</span>
-              </div>
-            </div>
-            <div class="qh-right m-val">
-              <span class="quad-num mono" id="net-val">—</span><i class="unit" id="net-unit">B/s</i>
-            </div>
-          </div>
-          <div class="quad-chart-wrap">
-            <div class="chart quad-chart" id="chart-net"></div>
-          </div>
-          <div class="quad-footer">
-            <div class="qf-bar">
-              <span class="qf-label" data-i18n="card.network">物理接口吞吐</span>
-              <button class="qf-more" id="net-more" type="button" hidden></button>
-            </div>
-            <div class="rows quad-rows" id="net-rows"></div>
-          </div>
-        </div>
-
-        <!-- 象限 4 (右下)：磁盘存储与读写 I/O -->
-        <div class="quad-card metric" data-metric="disk" id="metric-disk">
-          <div class="quad-head">
-            <div class="qh-left">
-              <span class="quad-indicator" style="background:var(--mac-orange)"></span>
-              <div class="qh-title-group">
-                <span class="quad-title m-label" data-i18n="metric.disk">磁盘容量</span>
-                <span class="quad-sub mono" id="disk-sub">—</span>
-              </div>
-            </div>
-            <div class="qh-right m-val">
-              <span class="quad-num mono" id="disk-val">—</span><i class="unit" id="disk-unit">B/s</i>
-            </div>
-          </div>
-          <div class="quad-chart-wrap">
-            <div class="chart quad-chart" id="chart-disk"></div>
-          </div>
-          <div class="quad-footer">
-            <div class="qf-bar">
-              <span class="qf-label" data-i18n="card.disk">挂载分区水位</span>
-              <button class="qf-more" id="disk-more" type="button" hidden></button>
-            </div>
-            <div class="rows quad-rows" id="disk-rows"></div>
-          </div>
-        </div>
-
+    <div class="drawer-body">
+      <div class="table-scroll">
+        <table class="data-table" id="proc-table">
+          <thead>
+            <tr>
+              <th class="sortable num" data-sort="pid" data-i18n="table.pid">PID</th>
+              <th class="sortable" data-sort="name" data-i18n="table.proc">进程名</th>
+              <th class="sortable" data-sort="user" data-i18n="table.user">用户</th>
+              <th class="sortable" data-sort="state" data-i18n="table.state">状态</th>
+              <th class="sortable num is-sorted-desc" data-sort="cpu" data-i18n="table.cpu">CPU%</th>
+              <th class="sortable num" data-sort="mem" data-i18n="table.mem">MEM%</th>
+              <th class="sortable num" data-sort="rss" data-i18n="table.rss">RSS</th>
+              <th class="sortable num" data-sort="threads" data-i18n="table.threads">线程</th>
+              <th class="col-cmd" data-i18n="table.cmd">命令行</th>
+            </tr>
+          </thead>
+          <tbody id="proc-tbody"></tbody>
+        </table>
       </div>
     </div>
+  </aside>
 
-    </div>
-
-    <!-- ── 通用全屏遮罩 ── -->
-    <div class="drawer-backdrop" id="drawer-backdrop"></div>
-
-    <!-- ── 抽屉 1: macOS iStat Menus 风格资源消耗大户 (Top Consumers) ── -->
-    <aside class="macos-drawer" id="proc-drawer" aria-hidden="true">
-      <div class="drawer-header">
-        <div class="dh-title-group">
-          <span class="dh-icon">⚡</span>
-          <div class="dh-text">
-            <span class="dh-title" data-i18n="drawer.procs.title">资源消耗大户</span>
-            <span class="dh-sub mono">iStat Menus Architecture · Top Consumers</span>
-          </div>
-        </div>
-        <div class="dh-actions">
-          <button type="button" class="drawer-close-btn" id="drawer-close" data-i18n-title="drawer.close">✕</button>
-        </div>
-      </div>
-
-      <div class="drawer-toolbar">
-        <!-- 切换排序维度 (CPU / 内存) -->
-        <div class="mac-seg" id="proc-sort">
-          <button type="button" data-sort="cpu" class="on" data-i18n="drawer.procs.cpu">⚡ CPU 消耗</button>
-          <button type="button" data-sort="mem" data-i18n="drawer.procs.mem">🧠 内存占用</button>
-        </div>
-
-        <!-- 过滤输入 -->
-        <div class="mac-search">
-          <span class="search-glass">🔍</span>
-          <input type="text" id="proc-filter" class="mac-input" placeholder="搜索进程 / PID..." data-i18n-ph="search.procs" />
-        </div>
-      </div>
-
-      <div class="drawer-body">
-        <div class="istat-consumers" id="proc-rows"></div>
-      </div>
-    </aside>
-
-    <!-- ── 抽屉 2: macOS 通知中心风格系统事件与告警流 (Alerts & Event Center) ── -->
-    <aside class="macos-drawer event-drawer" id="event-drawer" aria-hidden="true">
-      <div class="drawer-header">
-        <div class="dh-title-group">
-          <span class="dh-icon event-icon">🔔</span>
-          <div class="dh-text">
-            <span class="dh-title" data-i18n="drawer.events.title">系统事件与告警通知</span>
-            <span class="dh-sub mono">Notification Center · Event Stream</span>
-          </div>
-        </div>
-        <div class="dh-actions">
-          <button type="button" class="drawer-close-btn" id="event-drawer-close" data-i18n-title="drawer.close">✕</button>
-        </div>
-      </div>
-
-      <div class="drawer-toolbar event-toolbar">
-        <div class="event-tb-left">
-          <span class="event-dot-pulse">●</span>
-          <span class="event-tb-title" data-i18n="drawer.events.sub">实时运行健康轨迹</span>
-        </div>
-        <button type="button" class="mac-btn-sub" id="event-toggle" data-i18n="events.expand">展开全部</button>
-      </div>
-
-      <div class="drawer-body event-drawer-body">
-        <!-- 当前活跃告警 -->
-        <div class="event-section-label" data-i18n="drawer.events.active">活跃告警状态</div>
-        <div class="alerts" id="alert-list"></div>
-
-        <!-- 历史事件时间流 -->
-        <div class="event-section-label" style="margin-top:16px;" data-i18n="drawer.events.timeline">健康事件时间轴</div>
-        <div class="events" id="event-list"></div>
-      </div>
-    </aside>
-
-    </div>
-
-    <!-- ── 窗口状态栏（Window Statusbar） ── -->
-    <footer class="macos-statusbar app-foot">
-      <div class="status-left">
-        <span class="pulse-leaf">●</span>
-        <span id="foot-meta">macOS 27 Retina Display Architecture · Wpal</span>
-        <span class="st-meta mono" id="st-meta"></span>
-      </div>
-      <div class="status-right mono">
-        <span class="version-tag" id="build">__VERSION__</span>
-      </div>
-    </footer>
-
-  </div>
-
-</div>
-
-<div class="toasts" id="toasts"></div>
-
-<script src="static/vendor/echarts.min.js?v=__BUILD__"></script>
-<script src="static/i18n.js?v=__BUILD__"></script>
-<script src="static/app.js?v=__BUILD__"></script>
+  <script src="static/themes.js?v=__BUILD__"></script>
+  <script src="static/hero.js?v=__BUILD__"></script>
+  <script src="static/chart.js?v=__BUILD__"></script>
+  <script src="static/i18n.js?v=__BUILD__"></script>
+  <script src="static/app.js?v=__BUILD__"></script>
 </body>
 </html>

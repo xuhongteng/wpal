@@ -6,10 +6,12 @@ import (
 	"os"
 	"runtime"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/shirou/gopsutil/v4/cpu"
 	"github.com/shirou/gopsutil/v4/disk"
+	"github.com/shirou/gopsutil/v4/host"
 	"github.com/shirou/gopsutil/v4/load"
 	"github.com/shirou/gopsutil/v4/mem"
 	"github.com/shirou/gopsutil/v4/net"
@@ -31,6 +33,10 @@ type otherCollector struct {
 	prevProc     map[int32]float64
 	prevAt       time.Time
 
+	osName    string
+	cpuModel  string
+	primaryIP string
+
 	// 温档（进程榜）缓存：到点才重新枚举，其余帧复用上次结果。
 	procAt         time.Time
 	cachedProcs    []Proc
@@ -45,12 +51,26 @@ type otherCollector struct {
 }
 
 func newCollector(opts Options) Collector {
+	osName := runtime.GOOS
+	if info, err := host.Info(); err == nil {
+		name := strings.TrimSpace(info.Platform + " " + info.PlatformVersion)
+		if name != "" {
+			osName = name
+		}
+	}
+	cpuModel := ""
+	if infos, err := cpu.Info(); err == nil && len(infos) > 0 {
+		cpuModel = strings.TrimSpace(infos[0].ModelName)
+	}
 	return &otherCollector{
-		opts:     opts,
-		prevDisk: map[string]disk.IOCountersStat{},
-		prevNet:  map[string]net.IOCountersStat{},
-		prevProc: map[int32]float64{},
-		prevAt:   time.Now(),
+		opts:      opts,
+		prevDisk:  map[string]disk.IOCountersStat{},
+		prevNet:   map[string]net.IOCountersStat{},
+		prevProc:  map[int32]float64{},
+		prevAt:    time.Now(),
+		osName:    osName,
+		cpuModel:  cpuModel,
+		primaryIP: detectPrimaryIP(),
 	}
 }
 
@@ -138,6 +158,10 @@ func (c *otherCollector) collectHost(now time.Time) Host {
 	return Host{
 		Hostname: hostname,
 		Kernel:   runtime.GOOS + "/" + runtime.GOARCH,
+		OS:       c.osName,
+		Arch:     runtime.GOARCH,
+		IP:       c.primaryIP,
+		CPUModel: c.cpuModel,
 		Label:    c.opts.Label,
 		NodeID:   resolveNodeID(c.opts.NodeID, hostname),
 		Uptime:   uptime,
@@ -308,16 +332,23 @@ func (c *otherCollector) collectDisk(dt float64) Disk {
 			if !ok {
 				continue
 			}
+			dReadCount := int64(c2.ReadCount) - int64(p.ReadCount)
+			dWriteCount := int64(c2.WriteCount) - int64(p.WriteCount)
 			readBPS := float64(int64(c2.ReadBytes)-int64(p.ReadBytes)) / dt
 			writeBPS := float64(int64(c2.WriteBytes)-int64(p.WriteBytes)) / dt
-			readIOPS := float64(int64(c2.ReadCount)-int64(p.ReadCount)) / dt
-			writeIOPS := float64(int64(c2.WriteCount)-int64(p.WriteCount)) / dt
+			readIOPS := float64(dReadCount) / dt
+			writeIOPS := float64(dWriteCount) / dt
 			busy := 0.0
+			awaitMS := 0.0
 			dTime := float64(int64(c2.ReadTime)-int64(p.ReadTime)) + float64(int64(c2.WriteTime)-int64(p.WriteTime))
 			if dTime > 0 {
 				busy = dTime / 1000.0 / dt * 100.0
 				if busy > 100 {
 					busy = 100
+				}
+				dIOs := dReadCount + dWriteCount
+				if dIOs > 0 {
+					awaitMS = round2(dTime / float64(dIOs))
 				}
 			}
 			ioList = append(ioList, DiskIO{
@@ -327,6 +358,7 @@ func (c *otherCollector) collectDisk(dt float64) Disk {
 				ReadIOPS:  max0(readIOPS),
 				WriteIOPS: max0(writeIOPS),
 				Busy:      round2(busy),
+				AwaitMS:   awaitMS,
 			})
 		}
 		c.prevDisk = cur
@@ -357,13 +389,21 @@ func (c *otherCollector) collectNet(dt float64) Net {
 		if virtual && !c.opts.IncludeVirtualNics {
 			continue
 		}
-		p := c.prevNet[name]
+		p, ok := c.prevNet[name]
+		// 首次采样缺少差分基准时速率置 0，避免拿开机累计流量除以 dt 产生首帧尖刺。
+		var rxBPS, txBPS, rxPPS, txPPS float64
+		if ok {
+			rxBPS = max0(float64(int64(c2.BytesRecv)-int64(p.BytesRecv)) / dt)
+			txBPS = max0(float64(int64(c2.BytesSent)-int64(p.BytesSent)) / dt)
+			rxPPS = max0(float64(int64(c2.PacketsRecv)-int64(p.PacketsRecv)) / dt)
+			txPPS = max0(float64(int64(c2.PacketsSent)-int64(p.PacketsSent)) / dt)
+		}
 		ifaces = append(ifaces, Iface{
 			Name:    name,
-			RxBPS:   max0(float64(int64(c2.BytesRecv)-int64(p.BytesRecv)) / dt),
-			TxBPS:   max0(float64(int64(c2.BytesSent)-int64(p.BytesSent)) / dt),
-			RxPPS:   max0(float64(int64(c2.PacketsRecv)-int64(p.PacketsRecv)) / dt),
-			TxPPS:   max0(float64(int64(c2.PacketsSent)-int64(p.PacketsSent)) / dt),
+			RxBPS:   rxBPS,
+			TxBPS:   txBPS,
+			RxPPS:   rxPPS,
+			TxPPS:   txPPS,
 			RxTotal: c2.BytesRecv,
 			TxTotal: c2.BytesSent,
 			ErrIn:   c2.Errin,

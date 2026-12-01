@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Zero-dependency native Canvas 2D chart & bigscreen visual engine (`web/chart.js`, `web/hero.js`) replacing the 1.0 MB `echarts.min.js` bundle, plus `-tags noweb` build tag for a stripped probe binary.
+- Four built-in sci-fi bigscreen UI styles (`Cyber Fluid`, `Holographic Orbit`, `Quantum Dynamic`, `Kinetic Data HUD`) and two layouts (`Bigscreen`, `Compact Ops`), backed by an extensible declarative registry (`web/themes.js`).
+- Process explorer moved into an on-demand slide-over drawer (DOM skipped when closed) and built-in alerts / node hardware profile removed from the homepage for a focused telemetry cockpit.
+- `server.enabled` (`--no-server`) zero-port silent mode and `server.web_ui` (`--no-ui`) toggle to serve `/metrics` and APIs without the dashboard.
+- `unix://` domain socket listener support with automatic socket cleanup on exit.
+- Optional lightweight token authentication (`server.auth_token` / `--token`) while keeping `/api/health` anonymous.
+- Added `Sampler.OnSnapshot` Go plugin hook and removed built-in hardcoded alert rules, `events.jsonl`, and webhook delivery in favor of external plugins or Prometheus alerting rules.
+- `wpal status` subcommand for instant terminal host summaries.
+- Native Prometheus `/metrics` exposition and `--headless` probe mode with `iowait`, `steal`, inode, IOPS, TCP state, and FD metrics grouped strictly by metric family.
+
+### Fixed & Improved
+
+- Linux collector now honors `SkipProcessDetails`, uses two-phase Top-N process detail lookup, zeroes initial NIC rates to avoid boot-counter spikes, and auto-detects `/host/root`.
+- Added HTML escaping across dashboard DOM rendering to prevent XSS; static handler now negotiates `Accept-Encoding: gzip` and pre-renders `index.html` at startup.
+- History ring store now uses `RWMutex` outside decoding/downsampling and migrates existing samples automatically when capacity changes.
+- Fixed `packaging/scripts/install.sh` latest version resolution, SHA256 verification, and systemd `ExecStart` path; removed hardcoded local `GOROOT` / `GOPROXY` defaults from `Makefile` and `Dockerfile`.
+
 ## [1.0.0] - 2026-10-27
 
 ### Added

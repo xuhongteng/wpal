@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"mon/internal/alerts"
 	"mon/internal/collector"
 	"mon/internal/config"
 	"mon/internal/version"
@@ -77,43 +76,12 @@ func runStatus(args []string) int {
 		return 0
 	}
 
-	renderStatus(os.Stdout, snap, buildRules(cfg), topN)
+	renderStatus(os.Stdout, snap, topN)
 	return 0
 }
 
-type statusAlert struct {
-	level string
-	label string
-	value float64
-	unit  string
-}
-
-func evaluateInstantAlerts(snap *collector.Snapshot, rules []alerts.Rule) []statusAlert {
-	var out []statusAlert
-	for _, r := range rules {
-		if r.Extract == nil {
-			continue
-		}
-		v := r.Extract(snap)
-		level := ""
-		if v >= r.Crit {
-			level = "CRIT"
-		} else if v >= r.Warn {
-			level = "WARN"
-		}
-		if level != "" {
-			label := r.Label
-			if label == "" {
-				label = r.Key
-			}
-			out = append(out, statusAlert{level: level, label: label, value: v, unit: r.Unit})
-		}
-	}
-	return out
-}
-
 // renderStatus 将单帧快照格式化为紧凑、对齐的终端摘要。
-func renderStatus(w io.Writer, snap *collector.Snapshot, rules []alerts.Rule, topN int) {
+func renderStatus(w io.Writer, snap *collector.Snapshot, topN int) {
 	if snap == nil {
 		fmt.Fprintln(w, "暂无采集数据")
 		return
@@ -207,22 +175,6 @@ func renderStatus(w io.Writer, snap *collector.Snapshot, rules []alerts.Rule, to
 			fmt.Fprintf(w, "  #%-6d %-18s CPU %5.1f%%  RSS %8s  %s\n",
 				p.PID, truncateStr(p.Name, 18), p.CPU, fmtBytes(float64(p.RSS)), truncateStr(p.User, 12))
 		}
-	}
-
-	// 健康结论
-	alertsHit := evaluateInstantAlerts(snap, rules)
-	fmt.Fprintln(w, strings.Repeat("-", 72))
-	if len(alertsHit) == 0 {
-		fmt.Fprintln(w, "Health: OK (所有指标处于正常阈值内)")
-		return
-	}
-	fmt.Fprintf(w, "Health: %d 项指标超出阈值:\n", len(alertsHit))
-	for _, a := range alertsHit {
-		unit := a.unit
-		if unit == "" {
-			unit = "%"
-		}
-		fmt.Fprintf(w, "  [%s] %s: %.1f%s\n", a.level, a.label, a.value, unit)
 	}
 }
 

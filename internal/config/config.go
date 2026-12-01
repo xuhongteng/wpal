@@ -5,7 +5,6 @@ package config
 
 import (
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -21,7 +20,6 @@ type Config struct {
 	Server  ServerConfig  `yaml:"server"`
 	Collect CollectConfig `yaml:"collect"`
 	History HistoryConfig `yaml:"history"`
-	Alerts  AlertsConfig  `yaml:"alerts"`
 	Agent   AgentConfig   `yaml:"agent"`
 }
 
@@ -73,28 +71,10 @@ type HistoryConfig struct {
 	DataDir         string `yaml:"data_dir"`
 }
 
-// AlertsConfig 是告警阈值配置。
-type AlertsConfig struct {
-	CPU     Threshold     `yaml:"cpu"`
-	Memory  Threshold     `yaml:"memory"`
-	Swap    Threshold     `yaml:"swap"`
-	Disk    Threshold     `yaml:"disk"`
-	Inode   Threshold     `yaml:"inode"`
-	Load    Threshold     `yaml:"load"`
-	Webhook WebhookConfig `yaml:"webhook"`
-}
-
-// WebhookConfig 是告警事件外发 Webhook 配置。
-type WebhookConfig struct {
-	URL     string            `yaml:"url"`
-	Timeout string            `yaml:"timeout"`
-	Headers map[string]string `yaml:"headers"`
-}
-
 // AgentConfig 是标准化边缘采集探针相关配置。
 type AgentConfig struct {
 	// Headless 为 true 时关闭本地 Web 前端挂载与本地历史落盘，
-	// 以极致轻量探针形态运行（内存 < 6MB），专供 Prometheus 拉取或集中纳管。
+	// 以极致轻量探针形态运行，专供 Prometheus 拉取或集中纳管。
 	Headless bool `yaml:"headless"`
 	// Cluster 是节点归属的集群或分组标识（例如 prod-k8s, edge-beijing）。
 	Cluster string `yaml:"cluster"`
@@ -102,23 +82,6 @@ type AgentConfig struct {
 	NodeID string `yaml:"node_id"`
 	// Labels 是一组键值对标签，自动注入到导出的 Prometheus 指标中。
 	Labels map[string]string `yaml:"labels"`
-}
-
-// Threshold 是一条阈值规则。
-//
-// Enabled 为 nil 时视为启用（保持旧配置文件的兼容性）；
-// 显式写 `enabled: false` 可关闭该规则，不必再靠塞一个 100 之类的假阈值绕过。
-type Threshold struct {
-	Enabled *bool   `yaml:"enabled"`
-	Warn    float64 `yaml:"warn"`
-	Crit    float64 `yaml:"crit"`
-	Hold    string  `yaml:"hold"`
-	Recover string  `yaml:"recover"`
-}
-
-// IsEnabled 报告该规则是否启用。
-func (t Threshold) IsEnabled() bool {
-	return t.Enabled == nil || *t.Enabled
 }
 
 // Default 返回内置默认配置。
@@ -131,15 +94,6 @@ func Default() Config {
 		},
 		History: HistoryConfig{
 			Enabled: true, Retain: "168h", PersistInterval: "10s", DataDir: "data",
-		},
-		Alerts: AlertsConfig{
-			CPU:     Threshold{Warn: 80, Crit: 93, Hold: "30s", Recover: "20s"},
-			Memory:  Threshold{Warn: 85, Crit: 94, Hold: "20s", Recover: "20s"},
-			Swap:    Threshold{Warn: 50, Crit: 85, Hold: "60s", Recover: "30s"},
-			Disk:    Threshold{Warn: 80, Crit: 90, Hold: "60s", Recover: "60s"},
-			Inode:   Threshold{Warn: 85, Crit: 95, Hold: "60s", Recover: "60s"},
-			Load:    Threshold{Warn: 1.5, Crit: 3.0, Hold: "45s", Recover: "30s"},
-			Webhook: WebhookConfig{Timeout: "5s", Headers: map[string]string{}},
 		},
 		Agent: AgentConfig{
 			Headless: false,
@@ -233,12 +187,6 @@ func (c *Config) applyEnv() {
 	if v := getEnv("NODE_ID"); v != "" {
 		c.Agent.NodeID = v
 	}
-	if v := getEnv("WEBHOOK_URL"); v != "" {
-		c.Alerts.Webhook.URL = v
-	}
-	if v := getEnv("WEBHOOK_TIMEOUT"); v != "" {
-		c.Alerts.Webhook.Timeout = v
-	}
 }
 
 func parseBoolEnv(v string) (bool, bool) {
@@ -281,44 +229,12 @@ func (c *Config) validate() error {
 	if _, err := c.SlowDuration(); err != nil {
 		return err
 	}
-	for name, th := range map[string]Threshold{
-		"cpu": c.Alerts.CPU, "memory": c.Alerts.Memory, "swap": c.Alerts.Swap,
-		"disk": c.Alerts.Disk, "inode": c.Alerts.Inode, "load": c.Alerts.Load,
-	} {
-		// 显式关闭的规则不参与校验，允许留空阈值
-		if !th.IsEnabled() {
-			continue
-		}
-		if th.Warn <= 0 || th.Crit <= 0 {
-			return fmt.Errorf("告警阈值 %s 无效（warn/crit 必须为正数）", name)
-		}
-		if th.Crit < th.Warn {
-			return fmt.Errorf("告警阈值 %s 无效（crit 不能小于 warn）", name)
-		}
-	}
 	for k := range c.Agent.Labels {
 		if !prometheusLabelRegex.MatchString(k) {
 			return fmt.Errorf("agent.labels 键名 %q 不合法（必须符合 Prometheus 标签格式 ^[a-zA-Z_][a-zA-Z0-9_]*$）", k)
 		}
 	}
-	if c.Alerts.Webhook.URL != "" {
-		u, err := url.Parse(c.Alerts.Webhook.URL)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return fmt.Errorf("alerts.webhook.url %q 不合法（必须为有效的 http/https 地址）", c.Alerts.Webhook.URL)
-		}
-	}
-	if _, err := c.WebhookTimeoutDuration(); err != nil {
-		return err
-	}
 	return nil
-}
-
-// WebhookTimeoutDuration 返回告警 Webhook 请求超时时间。
-func (c *Config) WebhookTimeoutDuration() (time.Duration, error) {
-	if strings.TrimSpace(c.Alerts.Webhook.Timeout) == "" {
-		return 5 * time.Second, nil
-	}
-	return parseDur(c.Alerts.Webhook.Timeout, "alerts.webhook.timeout")
 }
 
 // CollectDuration 返回采样周期。

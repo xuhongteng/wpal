@@ -28,6 +28,10 @@ type Snapshot struct {
 type Host struct {
 	Hostname string `json:"hostname"`
 	Kernel   string `json:"kernel"`
+	OS       string `json:"os,omitempty"`
+	Arch     string `json:"arch,omitempty"`
+	IP       string `json:"ip,omitempty"`
+	CPUModel string `json:"cpu_model,omitempty"`
 	Label    string `json:"label"`
 	// NodeID 是节点唯一标识，供将来多机汇聚时区分来源。
 	// 单机使用时可忽略；留空表示回退到 Hostname。
@@ -83,6 +87,9 @@ type Mem struct {
 	SwapUsed    float64 `json:"swap_used"`
 	SwapFree    float64 `json:"swap_free"`
 	SwapPercent float64 `json:"swap_percent"`
+	// SwapInRate / SwapOutRate 为每秒换入/换出字节数（用于区分静态历史占用与活跃内存抖动）。
+	SwapInRate  float64 `json:"swap_in_rate"`
+	SwapOutRate float64 `json:"swap_out_rate"`
 }
 
 // Partition 挂载点容量与 inode 使用情况。
@@ -99,7 +106,7 @@ type Partition struct {
 	InodeFree    uint64  `json:"inode_free"`
 }
 
-// DiskIO 单块设备的 IO 速率。
+// DiskIO 单块设备的 IO 速率与饱和度。
 type DiskIO struct {
 	Name      string  `json:"name"`
 	ReadBPS   float64 `json:"read_bps"`
@@ -107,6 +114,8 @@ type DiskIO struct {
 	ReadIOPS  float64 `json:"read_iops"`
 	WriteIOPS float64 `json:"write_iops"`
 	Busy      float64 `json:"busy"`
+	AwaitMS   float64 `json:"await_ms"`
+	InFlight  uint64  `json:"in_flight"`
 }
 
 // Disk 磁盘分区与 IO 汇总。
@@ -117,18 +126,19 @@ type Disk struct {
 
 // Iface 单个网卡的流量计数。
 type Iface struct {
-	Name    string  `json:"name"`
-	RxBPS   float64 `json:"rx_bps"`
-	TxBPS   float64 `json:"tx_bps"`
-	RxPPS   float64 `json:"rx_pps"`
-	TxPPS   float64 `json:"tx_pps"`
-	RxTotal uint64  `json:"rx_total"`
-	TxTotal uint64  `json:"tx_total"`
-	ErrIn   uint64  `json:"err_in"`
-	ErrOut  uint64  `json:"err_out"`
-	DropIn  uint64  `json:"drop_in"`
-	DropOut uint64  `json:"drop_out"`
-	Virtual bool    `json:"virtual"`
+	Name      string  `json:"name"`
+	RxBPS     float64 `json:"rx_bps"`
+	TxBPS     float64 `json:"tx_bps"`
+	RxPPS     float64 `json:"rx_pps"`
+	TxPPS     float64 `json:"tx_pps"`
+	RxTotal   uint64  `json:"rx_total"`
+	TxTotal   uint64  `json:"tx_total"`
+	ErrIn     uint64  `json:"err_in"`
+	ErrOut    uint64  `json:"err_out"`
+	DropIn    uint64  `json:"drop_in"`
+	DropOut   uint64  `json:"drop_out"`
+	SpeedMbps int     `json:"speed_mbps"`
+	Virtual   bool    `json:"virtual"`
 }
 
 // Net 网络流量与 TCP 连接状态。
@@ -161,6 +171,9 @@ type Sys struct {
 	FDMax            int     `json:"fd_max"`
 	Entropy          float64 `json:"entropy"`
 	ProcessesStarted int     `json:"processes_started"`
+	PSICPU           float64 `json:"psi_cpu"`
+	PSIMem           float64 `json:"psi_mem"`
+	PSIIO            float64 `json:"psi_io"`
 }
 
 // Event 一条告警事件。

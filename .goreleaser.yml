@@ -179,14 +179,10 @@ release:
     ## 安装
 
     ```bash
-    # Linux
+    # Linux / macOS 一键安装（自动校验 SHA256）
     curl -fsSL https://raw.githubusercontent.com/xuhongteng/wpal/main/packaging/scripts/install.sh | sh
-
-    # macOS
-    brew install wpal
-
-    # Windows
-    winget install wpal
     ```
+
+    或下载对应平台的 `.tar.gz` / `.zip` / `.deb` / `.rpm` 安装包并核对 `checksums.txt`。
 
     完整说明见 [README.md](https://github.com/xuhongteng/wpal/blob/main/README.md)。
