@@ -137,7 +137,7 @@ history:
 ### 插件与界面扩展点
 
 - **采集后处理钩子**：核心不在进程内硬编码告警规则，可通过 `sampler.OnSnapshot(fn)` 注册外部告警、指标外发或自定义流水线插件；生产环境推荐对接 Prometheus Alertmanager 规则。
-- **内置 UI 风格与布局**：WebUI 内置 `cyber-fluid`（赛博流体）、`holo-orbit`（全息星轨）、`quantum`（量子动态）、`kinetic-hud`（动能战术 HUD）四种大屏风格及 `bigscreen` / `compact` 两种布局（持久化于浏览器 `localStorage`），并可通过 `window.WpalTheme.registerSkin()` / `registerLayout()` 扩展。
+- **内置 UI 风格与布局**：WebUI 内置 `cyber-fluid`（赛博流体）、`holo-orbit`（全息星轨）、`quantum`（量子动态）、`kinetic-hud`（动能战术 HUD）、`minimal`（极致简约）五种大屏风格及 `bigscreen` / `compact` 两种布局（持久化于浏览器 `localStorage`），并可通过 `window.WpalTheme.registerSkin()` / `registerLayout()` 扩展。
 
 ### `agent`
 
@@ -169,6 +169,9 @@ agent:
 Wpal 原生提供遵循官方 `node_exporter` 规范的 `/metrics` 文本协议接口（无需外部依赖）。
 任何兼容 Prometheus 协议的系统（Prometheus、VictoriaMetrics、vmagent 等）均可直接接入。
 
+完整指标清单、与 node_exporter 共存时的命名冲突处理、标签约定、告警示例与能力边界，
+见 [docs/PROMETHEUS.md](PROMETHEUS.md)。
+
 ### Prometheus 抓取配置示例
 
 在 `prometheus.yml` 中添加抓取作业：
@@ -182,13 +185,22 @@ scrape_configs:
       - targets: ['192.168.1.10:8891', '192.168.1.11:8891']
 ```
 
+启用 `server.auth_token` 后 `/metrics` 同样需要令牌，抓取端要配
+`authorization: { type: Bearer, credentials: '<token>' }`。
+
 核心导出指标涵盖：
 - `wpal_cpu_usage_ratio`、`wpal_cpu_core_usage_ratio{cpu="0"}`、`node_load1`
 - `node_memory_MemTotal_bytes`、`node_memory_MemUsed_bytes`、`node_memory_MemAvailable_bytes`
 - `node_filesystem_size_bytes`、`node_filesystem_free_bytes`、`node_filesystem_usage_ratio`
 - `node_disk_read_bytes_per_second`、`node_disk_written_bytes_per_second`
+- `wpal_disk_read_bytes_total`、`wpal_disk_written_bytes_total`、`wpal_disk_reads_total`、`wpal_disk_writes_total`
+- `wpal_disk_busy_ratio`、`wpal_disk_await_seconds`、`wpal_disk_io_in_flight`
 - `node_network_receive_bytes_total`、`wpal_network_receive_bytes_per_second`
+- `wpal_snapshot_age_seconds`、`wpal_collect_interval_seconds`、`wpal_exporter_resident_memory_bytes`
 - `wpal_uptime_seconds`、`wpal_build_info`
+
+磁盘与网卡同时提供两种口径：`*_per_second` 是采集器按采样间隔算好的瞬时值（窗口固定为一个周期），
+`*_total` 是自开机起的累计计数，供 Prometheus 侧用 `rate()` 按任意窗口聚合。
 
 ---
 
@@ -196,14 +208,35 @@ scrape_configs:
 
 | 指标 | Linux | macOS | Windows |
 |---|---|---|---|
-| inode 使用率 | ✅ | ✅（APFS 支持） | 取决于卷格式 |
+| inode 使用率 | ✅ | 字段存在但恒为 0（APFS 几乎不设 inode 上限） | 取决于卷格式 |
 | steal time | ✅ | 不适用 | 不适用 |
-| 磁盘繁忙率 | ✅ | 不适用（记 0） | 取决于 PDH 计数器 |
+| 逐设备磁盘 I/O（吞吐 / IOPS / 繁忙率） | ✅ | ✅（读 IOKit，`in_flight` 恒为 0） | 取决于 PDH 计数器 |
+| 网卡协商速率 `speed_mbps` | ✅ | ❌ 恒为 0 | ❌ 恒为 0 |
+| CPU 频率 `freq_mhz` | ✅ | ⚠️ Apple Silicon 恒为 0 | ⚠️ 依赖 WMI |
+| 上下文切换速率 `ctx_switch_rate` | ✅ | ❌ 恒为 0 | ❌ 恒为 0 |
+| 熵池 `entropy` | ✅ | ❌ 恒为 0 | ❌ 恒为 0 |
 | 文件句柄用量 | ✅ | ✅（kern.num_files） | 暂不提供 |
-| 磁盘 I/O 读写速率 | ✅ | 不适用（内核不提供读/写拆分） | ✅ |
 | swap | ✅ | ✅（交换文件） | ✅（页面文件） |
 
 平台不具备的指标一律记 `0`，绝不会导致整次采集失败。
+
+### macOS 的逐设备磁盘 I/O 来源
+
+`CGO_ENABLED=0` 下 gopsutil 编译进 `disk_darwin_nocgo`，`disk.IOCounters()` 直接返回
+`ErrNotImplementedError`。macOS 因此改读 IOKit 注册表里块设备驱动的 `Statistics` 字典
+（`iostat` 内部用的同一份数据），通过 purego 调用 IOKit，不需要 cgo，也不依赖外部命令。
+
+口径与限制：
+
+- 只收统计挂在 `IOBlockStorageDriver` 上的整盘。APFS 容器视图（`AppleAPFSContainerScheme`）
+  的计数与底层物理盘几乎相同，计进来会让吞吐翻倍，因此过滤掉。
+- `read_bps` / `write_bps` / `read_iops` / `write_iops` 由累计计数按采样间隔差分得到，
+  与 Linux 口径一致。
+- `read_bytes_total` / `write_bytes_total` / `read_ops_total` / `write_ops_total` 原样透传
+  IOKit 的累计计数（不做差分），供外部系统按任意窗口自行聚合。
+- `await_ms` 取累计 IO 耗时除以 IO 次数；部分设备不提供累计耗时，此时为 0。
+- `busy` 由累计 IO 耗时与采样间隔换算并封顶 100，并发下它是近似值。
+- `in_flight` 没有对应数据源，恒为 0。
 
 ---
 
@@ -214,6 +247,10 @@ scrape_configs:
 | `history.db` | 定长采样环形文件，体积与运行时长无关，恒定 |
 
 停服务后可以直接删，启动时会重建。
+
+单条记录 216 字节（v2 格式，v1 为 344 字节）。文件头里的 magic 仍是历史遗留的
+`LITESGT1`——它只是格式标识符，与对外产品名无关，改名会让所有现存用户的
+历史文件在升级时被判定为不兼容并重建清空，因此保持冻结。
 
 ---
 

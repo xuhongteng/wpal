@@ -38,7 +38,7 @@ Wpal - 轻量级跨平台服务器资源监控看板，单个静态二进制、�
 - `internal/history/` — 有界环形文件（`history.db`）
 - `internal/server/` — HTTP 路由、WebSocket 集线器、静态资源（含 `--no-ui` / `unix://` / token 鉴权）
 - `internal/config/`、`internal/version/` — 配置、版本信息
-- `web/` — 原生 Canvas 2D 前端（嵌入二进制，含 4 套大屏皮肤与 2 套布局），`web/locales/` 为界面文案
+- `web/` — 原生 Canvas 2D 前端（嵌入二进制，含 5 套大屏皮肤与 2 套布局），`web/locales/` 为界面文案
 - `reference/python-impl/` — Python 参考实现，仅用于本地比对，不进发布包
 - `tools/` — 验收脚本
 - `packaging/` — deb/rpm/systemd/launchd/Windows/Docker 打包
@@ -49,6 +49,8 @@ Wpal - 轻量级跨平台服务器资源监控看板，单个静态二进制、�
 - 遵循 Go 惯例，提交前执行 `make fmt`（gofmt）。
 - 导出标识符保持有文档说明。
 - 不引入新的运行时依赖——依赖预算是产品承诺的一部分。
+  唯一例外是 `github.com/ebitengine/purego`：仅 darwin 构建使用，用来在不开 cgo 的前提下
+  调用 IOKit 读取块设备统计（`internal/collector/other_diskio_darwin.go`）。
 - 体积预算：每个平台二进制 ≤ 12 MB，空闲 RSS ≤ 12 MiB。
 - 平台无法提供的指标必须上报 `0`，既不能省略字段，也不能让整个快照失败。
 

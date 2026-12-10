@@ -74,13 +74,18 @@ JSON contract or the frontend.
 
 ## Changing the JSON contract
 
-`/api/snapshot`, `/api/history` and `/api/events` are public API. The rules:
+`/api/snapshot`, `/api/history`, `/api/procs`, `/metrics` and `WS /ws/stream` are public API. The rules:
 
 - **Additive changes only.** New fields are fine; renaming or removing a field
   breaks other people's scripts.
 - Field semantics must match the documented ones (see `internal/collector/collector.go`,
   which is the single source of truth).
 - Update `tools/compare.py` if a field's meaning changes.
+
+`events` and `active_alerts` are **reserved fields** and are always empty arrays: the
+built-in alert engine was removed entirely, and alerting now runs through the
+`Sampler.OnSnapshot` plugin hook or external Prometheus rules. The additive-only rule
+forbids deleting them, but do not expect them to carry data.
 
 ---
 

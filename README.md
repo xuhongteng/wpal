@@ -36,7 +36,7 @@ Wpal 是一个服务器监控看板，交付形态是**一个静态二进制文�
 
 ## 特性
 
-- **科幻大屏实时看板** —— 原生 Canvas 2D 零依赖视觉核与流光引擎，内置 **4 套科幻风格**（赛博流体 / 全息星轨 / 量子动态 / 动能战术 HUD）与 **2 套布局**（全景大屏 / 紧凑运维）；进程排障转为顶部按钮按需侧滑呼出
+- **科幻大屏实时看板** —— 原生 Canvas 2D 零依赖视觉核与流光引擎，内置 **5 套视觉风格**（赛博流体 / 全息星轨 / 量子动态 / 动能战术 HUD / 极致简约）与 **2 套布局**（全景大屏 / 紧凑运维）；进程排障转为顶部按钮按需侧滑呼出
 - **WebUI 可按需开关** —— 支持 `--no-ui` 仅暴露 `/metrics` 与 API、`--no-server` 零端口静默采集、以及 `unix://` Domain Socket 零 TCP 端口监听
 - **终端速览** —— `wpal status` 无需守护进程即可在 SSH 终端直接查看健康摘要
 - **WebSocket 推送** —— 全局只有一个采样循环，所有客户端共享同一帧数据
@@ -56,6 +56,8 @@ Wpal 是一个服务器监控看板，交付形态是**一个静态二进制文�
 | ![赛博流体](docs/images/style-cyber-fluid.png) | ![全息星轨](docs/images/style-holo-orbit.png) |
 | **量子动态（Quantum Dynamic）** | **动能战术 HUD（Kinetic Data HUD）** |
 | ![量子动态](docs/images/style-quantum.png) | ![动能战术 HUD](docs/images/style-kinetic-hud.png) |
+| **极致简约（Minimal）** | |
+| ![极致简约](docs/images/style-minimal.png) | |
 
 ---
 
@@ -154,7 +156,7 @@ history:
 |---|---|
 | CPU | 总占用、每核占用、用户/系统/iowait/steal 分解、load 1/5/15、上下文切换速率、频率 |
 | 内存 | 总量/已用/可用/空闲/缓存/缓冲/共享、Swap 使用 |
-| 磁盘 | 各挂载点容量与 inode 使用率、逐设备读写吞吐、IOPS、繁忙率 |
+| 磁盘 | 各挂载点容量与 inode 使用率、逐设备读写吞吐、IOPS、繁忙率、平均等待与累计计数 |
 | 网络 | 逐网卡上下行速率与包速率、错误包、丢包、TCP 连接状态分布 |
 | 进程 | CPU / 内存 Top 榜，含 PID、用户、线程数与完整命令行 |
 | 系统 | 运行时长、进程数、线程数、文件句柄占用、熵池 |
@@ -165,12 +167,22 @@ history:
 |---|:---:|:---:|:---:|
 | CPU / 内存 / 负载 | ✅ | ✅ | ✅ |
 | 每核 CPU | ✅ | ✅ | ✅ |
-| 磁盘容量与 IO | ✅ | ✅ | ⚠️ 依赖 PDH 计数器 |
+| 磁盘分区容量 | ✅ | ✅ | ✅ |
+| 逐设备磁盘 I/O（吞吐 / IOPS / 繁忙率） | ✅ | ✅（读 IOKit） | ⚠️ 依赖 PDH 计数器 |
 | 网络吞吐与 TCP 状态 | ✅ | ✅ | ✅ |
+| 网卡协商速率 `speed_mbps` | ✅ | ❌ 恒为 0 | ❌ 恒为 0 |
+| CPU 频率 `freq_mhz` | ✅ | ⚠️ Apple Silicon 恒为 0 | ⚠️ 依赖 WMI |
+| 上下文切换速率 `ctx_switch_rate` | ✅ | ❌ 恒为 0 | ❌ 恒为 0 |
+| 熵池 `entropy` | ✅ | ❌ 恒为 0 | ❌ 恒为 0 |
 | inode 使用率 | ✅ | 不适用 | 不适用 |
 | steal time | ✅ | 不适用 | 不适用 |
 
 平台不支持的指标以 `0` 呈现，不会导致整次采集失败。
+
+> macOS 的逐设备磁盘 I/O 不走 gopsutil：`CGO_ENABLED=0` 下它的 `disk.IOCounters()`
+> 直接返回未实现，采集器改读 IOKit 注册表里块设备驱动的统计（`iostat` 用的同一份数据）。
+> 只收物理块设备，APFS 容器视图会被过滤掉；`in_flight` 恒为 0，`busy` 由累计 IO 耗时近似，
+> 部分设备不提供累计耗时，此时 `await_ms` 为 0。
 
 ---
 
@@ -182,7 +194,7 @@ history:
 | `GET /api/snapshot` | 当前快照（走缓存，不会重新采集） |
 | `GET /api/history?range=1h` | 历史序列（`5m`/`1h`/`6h`/`24h`/`7d`） |
 | `GET /api/procs?sort=mem` | 按需拉取进程明细 |
-| `GET /metrics` | Prometheus 文本指标导出（`node_exporter` 命名约定） |
+| `GET /metrics` | Prometheus 文本指标导出（`node_exporter` 命名约定），接入说明见 [docs/PROMETHEUS.md](docs/PROMETHEUS.md) |
 | `WS /ws/stream` | 实时帧，每秒一帧 |
 
 ---

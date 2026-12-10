@@ -74,15 +74,19 @@ ssh -N -L 8891:127.0.0.1:8891 user@server
 
 ### How much disk does the history file use?
 
-`retain / persist_interval × 344 bytes`, allocated once:
+`retain / persist_interval × 216 bytes`, plus 16 spare records and a 32-byte header, allocated once:
 
 | retain | persist_interval | size |
 |---|---|---|
-| 7 days | 10s | ~20 MB |
-| 24 hours | 10s | ~7 MB |
-| 7 days | 60s | ~3.4 MB |
+| 7 days | 10s | ~13.1 MB |
+| 24 hours | 10s | ~1.9 MB |
+| 7 days | 60s | ~2.2 MB |
 
 The file never grows beyond that, regardless of uptime.
+
+> A record is 216 bytes (v2 format). v1 used 344 bytes, 74% of which was per-core
+> data that history playback never consumes, so v2 cut the per-core slots from 64
+> to 32. Upgrading to v2 rebuilds the file and discards old history.
 
 ---
 

@@ -12,6 +12,8 @@ internal/
   collector/          指标采集。collector.go 是 JSON 契约
     linux.go            Linux：直读 /proc
     other.go            macOS / Windows：gopsutil
+    other_diskio.go     非 Linux 非 macOS：gopsutil 磁盘 IO 计数
+    other_diskio_darwin.go  macOS：经 purego 读 IOKit 块设备统计
     util.go             公共辅助函数（无 build tag）
   config/             YAML + 环境变量 + flag 配置
   history/            有界环形文件（ring.go）
@@ -19,7 +21,7 @@ internal/
   server/             HTTP 路由、WebSocket 集线器、静态资源（含 --no-ui / 鉴权 / /metrics）
   version/            版本信息（通过 ldflags 注入）
 web/                  纯原生 Canvas 2D 前端（嵌入二进制）
-  themes.js            四套大屏皮肤与两套布局注册中心
+  themes.js            五套大屏皮肤与两套布局注册中心
   hero.js              中央纯光影视觉核与左侧仪表组件引擎
   chart.js             零依赖流光/柱状曲线图表引擎
   locales/             zh-CN.json / en-US.json
@@ -116,5 +118,5 @@ make verify-a1    # 只跑字段对比
 |---|---|
 | 二进制体积 | 每平台 ≤ 12 MB |
 | 空闲 RSS | ≤ 12 MiB |
-| 运行时依赖 | 无 |
-| 新增 Go 依赖 | 先在 issue 里讨论 |
+| 运行时依赖 | 无（macOS 采集磁盘统计时 dlopen 系统自带的 IOKit / CoreFoundation 框架） |
+| 新增 Go 依赖 | 先在 issue 里讨论（现有例外：`github.com/ebitengine/purego`，仅 darwin 构建使用） |

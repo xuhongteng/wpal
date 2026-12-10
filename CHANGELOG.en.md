@@ -12,7 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Zero-dependency native Canvas 2D chart & bigscreen visual engine (`web/chart.js`, `web/hero.js`) replacing the 1.0 MB `echarts.min.js` bundle, plus `-tags noweb` build tag for a stripped probe binary.
-- Four built-in sci-fi bigscreen UI styles (`Cyber Fluid`, `Holographic Orbit`, `Quantum Dynamic`, `Kinetic Data HUD`) and two layouts (`Bigscreen`, `Compact Ops`), backed by an extensible declarative registry (`web/themes.js`).
+- Five built-in bigscreen UI styles (`Cyber Fluid`, `Holographic Orbit`, `Quantum Dynamic`, `Kinetic Data HUD`, `Minimal`) and two layouts (`Bigscreen`, `Compact Ops`), backed by an extensible declarative registry (`web/themes.js`).
+- Added the `Minimal` style: neutral grayscale palette, cards reduced to a single top hairline, a one-line hero driven by system load, and line-only charts.
+- macOS per-device disk I/O now reads block storage driver statistics from the IOKit registry (the same source `iostat` uses) through purego, requiring neither cgo nor an external command; only physical block devices are reported and `in_flight` is always 0.
 - Process explorer moved into an on-demand slide-over drawer (DOM skipped when closed) and built-in alerts / node hardware profile removed from the homepage for a focused telemetry cockpit.
 - `server.enabled` (`--no-server`) zero-port silent mode and `server.web_ui` (`--no-ui`) toggle to serve `/metrics` and APIs without the dashboard.
 - `unix://` domain socket listener support with automatic socket cleanup on exit.
@@ -20,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added `Sampler.OnSnapshot` Go plugin hook and removed built-in hardcoded alert rules, `events.jsonl`, and webhook delivery in favor of external plugins or Prometheus alerting rules.
 - `wpal status` subcommand for instant terminal host summaries.
 - Native Prometheus `/metrics` exposition and `--headless` probe mode with `iowait`, `steal`, inode, IOPS, TCP state, and FD metrics grouped strictly by metric family.
+- Snapshot `disk.io[]` gained four cumulative counter fields (`read_bytes_total` / `write_bytes_total` / `read_ops_total` / `write_ops_total`), exported as same-named counters on `/metrics` so Prometheus can aggregate over any window with `rate()`; the existing rate families (`*_per_second`) are unchanged.
+- `/metrics` now exports in-flight I/O (`wpal_disk_io_in_flight`) and average wait in seconds (`wpal_disk_await_seconds`); the millisecond variant is kept and marked deprecated in its HELP text.
+- `/metrics` now exports exporter self-observability: resident memory, goroutine count, hot-tier sampling interval and snapshot age, so a stalled sampling loop is visible to the scraper.
+- Added [docs/PROMETHEUS.en.md](docs/PROMETHEUS.en.md): full metric reference, name-collision handling when running alongside node_exporter, label conventions, alerting examples and deliberate boundaries.
 
 ### Fixed & Improved
 
@@ -27,6 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added HTML escaping across dashboard DOM rendering to prevent XSS; static handler now negotiates `Accept-Encoding: gzip` and pre-renders `index.html` at startup.
 - History ring store now uses `RWMutex` outside decoding/downsampling and migrates existing samples automatically when capacity changes.
 - Fixed `packaging/scripts/install.sh` latest version resolution, SHA256 verification, and systemd `ExecStart` path; removed hardcoded local `GOROOT` / `GOPROXY` defaults from `Makefile` and `Dockerfile`.
+- Unified the four existing styles under a restrained visual language: header and cards drop glow and corner brackets for hairline borders, heroes are rewritten as matte forms, system load is expressed implicitly (speed, amplitude, particle density, edge color temperature), and charts disable the curve halo and flow beam.
+- Fixed virtual NICs such as `utun` / `awdl` / `llw` not being filtered on macOS, which leaked them into the interface list and throughput totals.
+- The macOS block device list is now sorted by throughput; it previously followed Go map iteration order, so the dashboard's device list jumped around every frame.
 
 ## [1.0.0] - 2026-10-27
 
