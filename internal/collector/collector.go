@@ -116,6 +116,14 @@ type DiskIO struct {
 	Busy      float64 `json:"busy"`
 	AwaitMS   float64 `json:"await_ms"`
 	InFlight  uint64  `json:"in_flight"`
+
+	// 以下四项是自开机起的累计计数（单调递增，设备复位或换盘时归零）。
+	// 速率字段是采集器按自身采样间隔算好的瞬时值，窗口固定为一个采集周期，
+	// 外部系统要按任意窗口聚合时应当对累计计数做差分。
+	ReadBytesTotal  uint64 `json:"read_bytes_total"`
+	WriteBytesTotal uint64 `json:"write_bytes_total"`
+	ReadOpsTotal    uint64 `json:"read_ops_total"`
+	WriteOpsTotal   uint64 `json:"write_ops_total"`
 }
 
 // Disk 磁盘分区与 IO 汇总。

@@ -68,11 +68,15 @@ make verify-a7   # i18n 键完整性与语言切换
 
 ## 修改 JSON 契约
 
-`/api/snapshot`、`/api/history` 和 `/api/events` 是公开 API。规则：
+`/api/snapshot`、`/api/history`、`/api/procs`、`/metrics` 和 `WS /ws/stream` 是公开 API。规则：
 
 - **只增不改。** 新增字段没问题；重命名或删除字段会破坏别人的脚本。
 - 字段语义必须与文档一致（见 `internal/collector/collector.go`，它是唯一真源）。
 - 字段含义发生变化时，同步更新 `tools/compare.py`。
+
+`events` 与 `active_alerts` 是**保留字段**，恒为空数组：内置告警引擎已整体移除，
+告警改由 `Sampler.OnSnapshot` 插件钩子或 Prometheus 外部规则承接。
+按"只增不改"约定这两个字段不能删除，但不要指望它们有数据。
 
 ---
 

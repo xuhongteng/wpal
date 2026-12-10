@@ -240,6 +240,58 @@ func TestCollectProcsTwoPhaseAndSkipDetails(t *testing.T) {
 	}
 }
 
+// TestCollectDiskIOCumulativeAndRates 校验 /proc/diskstats 的两件事：
+// 速率按增量除以 dt，累计计数则原样透传本帧读数（供外部系统自行差分）。
+func TestCollectDiskIOCumulativeAndRates(t *testing.T) {
+	procDir := t.TempDir()
+	t.Setenv("MON_PROC_ROOT", procDir)
+
+	// 字段顺序：major minor name rd_ios rd_merges rd_sectors rd_ticks
+	//           wr_ios wr_merges wr_sectors wr_ticks in_flight
+	write := func(readOps, readSectors, readMs, writeOps, writeSectors, writeMs, inFlight uint64) {
+		line := fmt.Sprintf("   8       0 sda %d 0 %d %d %d 0 %d %d %d\n",
+			readOps, readSectors, readMs, writeOps, writeSectors, writeMs, inFlight)
+		if err := os.WriteFile(filepath.Join(procDir, "diskstats"), []byte(line), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	c := &linuxCollector{prevDisk: map[string]diskCounter{}}
+
+	// 首帧只建立差分基准，不产出记录
+	write(10, 100, 5, 20, 200, 7, 0)
+	if got := c.collectDiskIO(1.0); len(got) != 0 {
+		t.Fatalf("首帧不应产出记录，得到 %d 条", len(got))
+	}
+
+	// 次帧：读扇区 +200（100 KiB）、写扇区 +400（200 KiB），操作数各 +5 / +10
+	write(15, 300, 15, 30, 600, 17, 3)
+	got := c.collectDiskIO(1.0)
+	if len(got) != 1 {
+		t.Fatalf("期望 1 条记录，得到 %d 条", len(got))
+	}
+	d := got[0]
+	if d.Name != "sda" {
+		t.Fatalf("设备名错误：%s", d.Name)
+	}
+	if d.ReadBPS != 200*512 || d.WriteBPS != 400*512 {
+		t.Fatalf("速率错误：read=%v write=%v", d.ReadBPS, d.WriteBPS)
+	}
+	if d.ReadIOPS != 5 || d.WriteIOPS != 10 {
+		t.Fatalf("IOPS 错误：read=%v write=%v", d.ReadIOPS, d.WriteIOPS)
+	}
+	// 累计计数必须是本帧原始读数（扇区已乘 512），不是增量
+	if d.ReadBytesTotal != 300*512 || d.WriteBytesTotal != 600*512 {
+		t.Fatalf("累计字节错误：read=%d write=%d", d.ReadBytesTotal, d.WriteBytesTotal)
+	}
+	if d.ReadOpsTotal != 15 || d.WriteOpsTotal != 30 {
+		t.Fatalf("累计操作数错误：read=%d write=%d", d.ReadOpsTotal, d.WriteOpsTotal)
+	}
+	if d.InFlight != 3 {
+		t.Fatalf("在途 IO 错误：%d", d.InFlight)
+	}
+}
+
 func TestDetectHostRoot(t *testing.T) {
 	validRoot := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(validRoot, "etc"), 0o755); err != nil {

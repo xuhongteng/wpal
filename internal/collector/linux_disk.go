@@ -274,14 +274,18 @@ func (c *linuxCollector) collectDiskIO(dt float64) []DiskIO {
 			}
 		}
 		out = append(out, DiskIO{
-			Name:      name,
-			ReadBPS:   max0(readBPS),
-			WriteBPS:  max0(writeBPS),
-			ReadIOPS:  max0(readIOPS),
-			WriteIOPS: max0(writeIOPS),
-			Busy:      round2(busy),
-			AwaitMS:   awaitMS,
-			InFlight:  c2.inFlight,
+			Name:            name,
+			ReadBPS:         max0(readBPS),
+			WriteBPS:        max0(writeBPS),
+			ReadIOPS:        max0(readIOPS),
+			WriteIOPS:       max0(writeIOPS),
+			Busy:            round2(busy),
+			AwaitMS:         awaitMS,
+			InFlight:        c2.inFlight,
+			ReadBytesTotal:  c2.readBytes,
+			WriteBytesTotal: c2.writeBytes,
+			ReadOpsTotal:    c2.readCount,
+			WriteOpsTotal:   c2.writeCount,
 		})
 	}
 	c.prevDisk = cur

@@ -532,13 +532,18 @@
 
         const lw = s.lineStyle && typeof s.lineStyle.width === 'number' ? s.lineStyle.width : 1.6;
         if (lw > 0) {
+          // softLine 由皮肤按需开启（克制风格）：把外晕与流光束压到几乎不可见，只留一根干净的线
+          // bareLine 进一步连外晕、流光束与呼吸光环都去掉，只留主线与端点
+          const soft = !!this.opt.softLine;
+          const bare = !!this.opt.bareLine;
+
           // 双通道光学霓虹描边：先铺宽外晕，再描高亮主线
-          if (isDark && (!s.lineStyle || s.lineStyle.type !== 'dashed') && lw >= 1.5) {
+          if (!bare && isDark && (!s.lineStyle || s.lineStyle.type !== 'dashed') && lw >= 1.5) {
             ctx.save();
             ctx.beginPath();
             traceSmoothLine(ctx, pts, padT, padT + plotH);
-            ctx.strokeStyle = hexAlpha(col, 0.24);
-            ctx.lineWidth = lw * 3.4;
+            ctx.strokeStyle = hexAlpha(col, soft ? 0.09 : 0.24);
+            ctx.lineWidth = soft ? lw * 2.2 : lw * 3.4;
             ctx.lineJoin = 'round';
             ctx.lineCap = 'round';
             ctx.stroke();
@@ -559,7 +564,7 @@
           ctx.restore();
 
           // 实时流动能量光束：沿主曲线扫过一段柔和流光，赋予数据鲜活流动感
-          if (this.opt.liveFlow && n > 2 && (!s.lineStyle || s.lineStyle.type !== 'dashed') && lw >= 1.6) {
+          if (!bare && this.opt.liveFlow && n > 2 && (!s.lineStyle || s.lineStyle.type !== 'dashed') && lw >= 1.6) {
             ctx.save();
             const beamGrad = ctx.createLinearGradient(padL, 0, padL + plotW, 0);
             const p0 = Math.max(0, Math.min(1, beamPhase - 0.16));
@@ -568,7 +573,7 @@
             beamGrad.addColorStop(0, 'rgba(255,255,255,0)');
             if (p0 > 0) beamGrad.addColorStop(p0, 'rgba(255,255,255,0)');
             if (p1 > 0 && p1 < 1) {
-              beamGrad.addColorStop(p1, isDark ? 'rgba(255,255,255,0.82)' : hexAlpha(col, 0.85));
+              beamGrad.addColorStop(p1, isDark ? (soft ? 'rgba(255,255,255,0.26)' : 'rgba(255,255,255,0.82)') : hexAlpha(col, 0.85));
             }
             if (p2 < 1) beamGrad.addColorStop(p2, 'rgba(255,255,255,0)');
             beamGrad.addColorStop(1, 'rgba(255,255,255,0)');
@@ -576,7 +581,7 @@
             ctx.beginPath();
             traceSmoothLine(ctx, pts, padT, padT + plotH);
             ctx.strokeStyle = beamGrad;
-            ctx.lineWidth = lw + 1.1;
+            ctx.lineWidth = soft ? lw : lw + 1.1;
             ctx.lineCap = 'round';
             ctx.stroke();
             ctx.restore();
@@ -591,23 +596,27 @@
               by = pts[n - 2][1] + (pts[n - 1][1] - pts[n - 2][1]) * glideFrac;
             }
             ctx.save();
-            ctx.strokeStyle = col;
-            ctx.globalAlpha = (1 - pulsePhase) * 0.68;
-            ctx.lineWidth = 1.5;
-            ctx.beginPath();
-            ctx.arc(bx, by, 3.2 + pulsePhase * 8.5, 0, Math.PI * 2);
-            ctx.stroke();
+            if (!bare) {
+              ctx.strokeStyle = col;
+              ctx.globalAlpha = (1 - pulsePhase) * 0.68;
+              ctx.lineWidth = 1.5;
+              ctx.beginPath();
+              ctx.arc(bx, by, 3.2 + pulsePhase * 8.5, 0, Math.PI * 2);
+              ctx.stroke();
+            }
 
             ctx.globalAlpha = 1;
             ctx.fillStyle = col;
             ctx.beginPath();
-            ctx.arc(bx, by, 3.2, 0, Math.PI * 2);
+            ctx.arc(bx, by, bare ? 2.2 : 3.2, 0, Math.PI * 2);
             ctx.fill();
 
-            ctx.fillStyle = '#ffffff';
-            ctx.beginPath();
-            ctx.arc(bx, by, 1.4, 0, Math.PI * 2);
-            ctx.fill();
+            if (!bare) {
+              ctx.fillStyle = '#ffffff';
+              ctx.beginPath();
+              ctx.arc(bx, by, 1.4, 0, Math.PI * 2);
+              ctx.fill();
+            }
             ctx.restore();
           }
         }

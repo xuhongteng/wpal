@@ -135,6 +135,12 @@ func (s *Sampler) LatestJSON() []byte {
 	return s.rawJSON
 }
 
+// Interval 返回热档采样间隔。
+//
+// 速率类指标（网卡、磁盘吞吐）是按这个间隔做差分的，外部系统需要知道
+// 瞬时速率的实际窗口长度才能正确解读。
+func (s *Sampler) Interval() time.Duration { return s.interval }
+
 // Subscriber 是单个客户端的一帧订阅。
 //
 // 只保留「最新一帧」的语义：新帧覆盖未取走的旧帧，

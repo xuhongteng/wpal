@@ -37,7 +37,7 @@ dashboard in the browser — no Python, no Node, no container runtime, no databa
 
 ## Features
 
-- **Sci-fi bigscreen dashboard** — zero-dependency native Canvas 2D visual engine with **4 built-in styles** (Cyber Fluid, Holographic Orbit, Quantum Dynamic, Kinetic Data HUD) and **2 layouts** (Bigscreen / Compact Ops), plus an on-demand Process Drawer
+- **Sci-fi bigscreen dashboard** — zero-dependency native Canvas 2D visual engine with **5 built-in styles** (Cyber Fluid, Holographic Orbit, Quantum Dynamic, Kinetic Data HUD, Minimal) and **2 layouts** (Bigscreen / Compact Ops), plus an on-demand Process Drawer
 - **Toggleable WebUI & zero-port mode** — disable only the UI (`--no-ui`) to keep `/metrics` + API, disable the HTTP server completely (`--no-server`), or bind a `unix://` domain socket
 - **CLI quick view** — `wpal status` prints an instant host health summary right in SSH without a daemon
 - **WebSocket streaming** — one shared sampling loop, all clients get the same frame
@@ -57,6 +57,8 @@ dashboard in the browser — no Python, no Node, no container runtime, no databa
 | ![Cyber Fluid](docs/images/style-cyber-fluid.png) | ![Holographic Orbit](docs/images/style-holo-orbit.png) |
 | **Quantum Dynamic** | **Kinetic Data HUD** |
 | ![Quantum Dynamic](docs/images/style-quantum.png) | ![Kinetic Data HUD](docs/images/style-kinetic-hud.png) |
+| **Minimal** | |
+| ![Minimal](docs/images/style-minimal.png) | |
 
 ---
 
@@ -161,7 +163,7 @@ Every value can also be set via environment variable (`WPAL_LISTEN`,
 |---|---|
 | CPU | total usage, per-core usage, user / system / iowait / steal breakdown, load 1/5/15, context switch rate, frequency |
 | Memory | total / used / available / free / cached / buffers / shared, swap usage |
-| Disk | per-mount capacity and inode usage, per-device read & write throughput, IOPS, busy ratio |
+| Disk | per-mount capacity and inode usage, per-device read & write throughput, IOPS, busy ratio, average wait and cumulative counters |
 | Network | per-interface up/down throughput and packet rate, errors, drops, TCP connection states |
 | Processes | top processes by CPU and by memory, with PID, user, threads and command line |
 | System | uptime, process/thread counts, file descriptor usage, entropy pool |
@@ -172,13 +174,25 @@ Every value can also be set via environment variable (`WPAL_LISTEN`,
 |---|:---:|:---:|:---:|
 | CPU / memory / load | ✅ | ✅ | ✅ |
 | Per-core CPU | ✅ | ✅ | ✅ |
-| Disk capacity & IO | ✅ | ✅ | ⚠️ depends on PDH counters |
+| Disk partition capacity | ✅ | ✅ | ✅ |
+| Per-device disk I/O (throughput / IOPS / busy) | ✅ | ✅ (via IOKit) | ⚠️ depends on PDH counters |
 | Network throughput & TCP states | ✅ | ✅ | ✅ |
+| NIC link speed `speed_mbps` | ✅ | ❌ always 0 | ❌ always 0 |
+| CPU frequency `freq_mhz` | ✅ | ⚠️ always 0 on Apple Silicon | ⚠️ depends on WMI |
+| Context switch rate `ctx_switch_rate` | ✅ | ❌ always 0 | ❌ always 0 |
+| Entropy pool `entropy` | ✅ | ❌ always 0 | ❌ always 0 |
 | inode usage | ✅ | n/a | n/a |
 | steal time | ✅ | n/a | n/a |
 
 Missing platform-specific metrics are reported as `0` rather than failing the
 whole snapshot.
+
+> Per-device disk I/O on macOS does not go through gopsutil: with `CGO_ENABLED=0`
+> its `disk.IOCounters()` returns "not implemented", so the collector reads the
+> block storage driver statistics from the IOKit registry instead (the same data
+> `iostat` uses). Only physical block devices are reported; APFS container views
+> are filtered out. `in_flight` is always 0, `busy` is approximated from cumulative
+> I/O time, and `await_ms` is 0 for devices that do not expose cumulative time.
 
 ---
 
@@ -190,7 +204,7 @@ whole snapshot.
 | `GET /api/snapshot` | current snapshot (served from cache, never re-collects) |
 | `GET /api/history?range=1h` | history series (`5m`/`1h`/`6h`/`24h`/`7d`) |
 | `GET /api/procs?sort=mem` | process details on demand |
-| `GET /metrics` | Prometheus text exposition (`node_exporter` conventions) |
+| `GET /metrics` | Prometheus text exposition (`node_exporter` conventions); see [docs/PROMETHEUS.en.md](docs/PROMETHEUS.en.md) |
 | `WS /ws/stream` | live frames, one per second |
 
 ---

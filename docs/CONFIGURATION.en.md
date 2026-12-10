@@ -138,7 +138,7 @@ Durations accept Go's syntax: `s`, `m`, `h` (`30s`, `5m`, `168h`).
 ### Plugin & UI Extension Hooks
 
 - **Post-snapshot Go hook**: Wpal keeps alerting out of the core binary. External plugins or alerting pipelines can subscribe via `sampler.OnSnapshot(fn)`, or pair `/metrics` with Prometheus Alertmanager rules.
-- **Built-in WebUI styles & layouts**: Ships with `cyber-fluid`, `holo-orbit`, `quantum`, and `kinetic-hud` styles alongside `bigscreen` and `compact` layouts (persisted in `localStorage`), extensible via `window.WpalTheme.registerSkin()` and `registerLayout()`.
+- **Built-in WebUI styles & layouts**: Ships with `cyber-fluid`, `holo-orbit`, `quantum`, `kinetic-hud`, and `minimal` styles alongside `bigscreen` and `compact` layouts (persisted in `localStorage`), extensible via `window.WpalTheme.registerSkin()` and `registerLayout()`.
 
 ### `agent`
 
@@ -170,6 +170,10 @@ agent:
 Wpal exposes a standard Prometheus text format endpoint at `/metrics` (version 0.0.4) with zero external dependencies.
 It can be scraped directly by Prometheus, VictoriaMetrics, or vmagent.
 
+For the full metric reference, name-collision handling when running alongside node_exporter,
+label conventions, alerting examples and the deliberate boundaries, see
+[docs/PROMETHEUS.en.md](PROMETHEUS.en.md).
+
 ### Prometheus Scrape Configuration
 
 Add a job in `prometheus.yml`:
@@ -183,13 +187,23 @@ scrape_configs:
       - targets: ['192.168.1.10:8891', '192.168.1.11:8891']
 ```
 
+When `server.auth_token` is set, `/metrics` requires the token as well, so the scrape config needs
+`authorization: { type: Bearer, credentials: '<token>' }`.
+
 Key metrics exported include:
 - `wpal_cpu_usage_ratio`, `wpal_cpu_core_usage_ratio{cpu="0"}`, `node_load1`
 - `node_memory_MemTotal_bytes`, `node_memory_MemUsed_bytes`, `node_memory_MemAvailable_bytes`
 - `node_filesystem_size_bytes`, `node_filesystem_free_bytes`, `node_filesystem_usage_ratio`
 - `node_disk_read_bytes_per_second`, `node_disk_written_bytes_per_second`
+- `wpal_disk_read_bytes_total`, `wpal_disk_written_bytes_total`, `wpal_disk_reads_total`, `wpal_disk_writes_total`
+- `wpal_disk_busy_ratio`, `wpal_disk_await_seconds`, `wpal_disk_io_in_flight`
 - `node_network_receive_bytes_total`, `wpal_network_receive_bytes_per_second`
+- `wpal_snapshot_age_seconds`, `wpal_collect_interval_seconds`, `wpal_exporter_resident_memory_bytes`
 - `wpal_uptime_seconds`, `wpal_build_info`
+
+Disk and network metrics come in two forms: `*_per_second` is the collector's own instantaneous
+value (window fixed at one sampling interval), while `*_total` is the cumulative counter since
+boot, meant for `rate()` aggregation over any window on the Prometheus side.
 
 ---
 
@@ -197,14 +211,42 @@ Key metrics exported include:
 
 | Metric | Linux | macOS | Windows |
 |---|---|---|---|
-| inode usage | ✅ | ✅ (APFS) | depends on volume format |
+| inode usage | ✅ | field exists but always 0 (APFS barely caps inodes) | depends on volume format |
 | steal time | ✅ | n/a | n/a |
-| disk busy ratio | ✅ | n/a (reported as 0) | depends on PDH counters |
+| Per-device disk I/O (throughput / IOPS / busy) | ✅ | ✅ (via IOKit, `in_flight` always 0) | depends on PDH counters |
+| NIC link speed `speed_mbps` | ✅ | ❌ always 0 | ❌ always 0 |
+| CPU frequency `freq_mhz` | ✅ | ⚠️ always 0 on Apple Silicon | ⚠️ depends on WMI |
+| Context switch rate `ctx_switch_rate` | ✅ | ❌ always 0 | ❌ always 0 |
+| Entropy pool `entropy` | ✅ | ❌ always 0 | ❌ always 0 |
 | open file descriptors | ✅ | ✅ (kern.num_files) | not yet exposed |
-| disk I/O read/write rate | ✅ | n/a (kernel exposes no read/write split) | ✅ |
 | swap | ✅ | ✅ (swapfile) | ✅ (pagefile) |
 
 Unavailable metrics are reported as `0`; they never abort a snapshot.
+
+### Where macOS per-device disk I/O comes from
+
+With `CGO_ENABLED=0`, gopsutil compiles in `disk_darwin_nocgo` and
+`disk.IOCounters()` returns `ErrNotImplementedError` outright. macOS therefore
+reads the block storage driver `Statistics` dictionary from the IOKit registry
+instead (the same data `iostat` uses), calling IOKit through purego — no cgo and
+no external command.
+
+Semantics and limits:
+
+- Only whole disks whose statistics live on an `IOBlockStorageDriver` are
+  reported. APFS container views (`AppleAPFSContainerScheme`) carry counters
+  nearly identical to the underlying physical disk and would double the
+  throughput, so they are filtered out.
+- `read_bps` / `write_bps` / `read_iops` / `write_iops` come from differencing
+  cumulative counters over the sampling interval, matching the Linux semantics.
+- `read_bytes_total` / `write_bytes_total` / `read_ops_total` / `write_ops_total`
+  pass IOKit's cumulative counters through untouched (no differencing), so external
+  systems can aggregate over any window themselves.
+- `await_ms` is cumulative I/O time divided by I/O count; devices that do not
+  expose cumulative time report 0.
+- `busy` is derived from cumulative I/O time against the sampling interval and
+  capped at 100, so it is an approximation under concurrency.
+- `in_flight` has no data source and is always 0.
 
 ---
 
@@ -215,6 +257,12 @@ Unavailable metrics are reported as `0`; they never abort a snapshot.
 | `history.db` | fixed-size ring of samples; size is constant regardless of uptime |
 
 It can be deleted while the service is stopped and is recreated on start.
+
+A record is 216 bytes (v2 format; v1 used 344). The magic in the file header is
+still the legacy `LITESGT1` — it is only a format identifier and has nothing to do
+with the public product name. Renaming it would make every existing user's history
+file fail the compatibility check and be rebuilt from scratch on upgrade, so it
+stays frozen.
 
 ---
 
