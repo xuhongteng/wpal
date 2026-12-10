@@ -25,12 +25,37 @@ jobs:
         with:
           go-version: '1.23'
           cache: true
-      - name: golangci-lint
+      # golangci-lint 按运行环境的 GOOS 决定加载哪些文件：只跑一次的话，
+      # !linux / darwin / windows 专属文件（other.go、proctable_darwin.go、
+      # proctable_generic.go、packaging/windows/wpal-windows-service.go）永远
+      # 不会被检查，问题会静默积累。因此在同一个 job 里按 GOOS 各跑一次，
+      # 覆盖三套文件集；跨平台分析须关闭 cgo，否则依赖里的 darwin cgo 包
+      # （shoenig/go-m1cpu）在 linux runner 上无法解析。
+      - name: golangci-lint (linux)
         uses: golangci/golangci-lint-action@v6
         with:
           # 固定版本：本地验证过的是 v1.62.2，与 .golangci.yml 的 v1 配置格式一致
           version: v1.62.2
           args: --timeout=5m
+      - name: golangci-lint (windows)
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: v1.62.2
+          args: --timeout=5m
+          # 缓存键与上一步完全相同，无需重复写入
+          skip-save-cache: true
+        env:
+          GOOS: windows
+          CGO_ENABLED: '0'
+      - name: golangci-lint (darwin)
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: v1.62.2
+          args: --timeout=5m
+          skip-save-cache: true
+        env:
+          GOOS: darwin
+          CGO_ENABLED: '0'
       - name: actionlint (workflow schema)
         # 不用 docker://rhysd/actionlint：容器以非 root 运行，读不到挂载的
         # 工作区（permission denied），且无参数时找不到 Go 工程根目录。
