@@ -39,5 +39,14 @@ var realFS = map[string]bool{
 	"vfat": true, "ntfs": true, "ntfs3": true, "exfat": true, "apfs": true,
 }
 
-// virtualNicPrefix 是容器/虚拟化产生的网卡，默认不计入总流量。
-var virtualNicPrefix = []string{"docker", "veth", "br-", "virbr", "cni", "flannel", "tun", "tap"}
+// virtualNicPrefix 是容器/虚拟化与系统内部产生的网卡，默认不计入总流量。
+// 前缀表必须覆盖三类命名，否则对应平台上的虚拟网卡会被当成真实链路：
+//   - Linux 容器网络：docker / veth / br- / virbr / cni / flannel
+//   - 通用隧道：tun / tap（注意 macOS 的 utun 以 u 开头，不会被 tun 命中）
+//   - macOS/BSD 系统接口：utun / gif / stf / awdl / llw / bridge / anpi / p2p
+//   - 桌面虚拟化：vboxnet / vmnet / vnic
+var virtualNicPrefix = []string{
+	"docker", "veth", "br-", "virbr", "cni", "flannel", "tun", "tap",
+	"utun", "gif", "stf", "awdl", "llw", "bridge", "anpi", "p2p",
+	"vboxnet", "vmnet", "vnic",
+}

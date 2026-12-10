@@ -31,6 +31,31 @@ func TestHasAnyPrefix(t *testing.T) {
 	}
 }
 
+// 虚拟网卡前缀表必须覆盖三套平台的命名，漏判会让 VPN/容器流量被算进总流量。
+func TestVirtualNicPrefix(t *testing.T) {
+	virtual := []string{
+		// Linux 容器网络与隧道
+		"docker0", "veth1a2b3c", "br-abc123", "virbr0", "cni0", "flannel.1", "tun0", "tap0",
+		// macOS/BSD 系统接口
+		"utun0", "utun4", "gif0", "stf0", "awdl0", "llw0", "bridge0", "anpi0", "p2p0",
+		// 桌面虚拟化
+		"vboxnet0", "vmnet1", "vnic0",
+	}
+	for _, name := range virtual {
+		if !hasAnyPrefix(name, virtualNicPrefix) {
+			t.Errorf("%s 应被识别为虚拟网卡", name)
+		}
+	}
+
+	// 真实链路不得被误杀：macOS 的 en0/en1、Linux 的 eth/ens/wl、无线 wlan
+	real := []string{"eth0", "ens192", "enp3s0", "wlan0", "wlp2s0", "en0", "en1", "em1"}
+	for _, name := range real {
+		if hasAnyPrefix(name, virtualNicPrefix) {
+			t.Errorf("%s 是真实网卡，不应被识别为虚拟网卡", name)
+		}
+	}
+}
+
 func TestRealFSFilter(t *testing.T) {
 	for _, fs := range []string{"ext4", "xfs", "btrfs", "vfat", "ntfs"} {
 		if !realFS[fs] {
