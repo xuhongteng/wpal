@@ -325,13 +325,9 @@ func (c *otherCollector) collectDisk(dt float64) Disk {
 	sort.Slice(parts, func(i, j int) bool { return parts[i].Mount < parts[j].Mount })
 
 	// 设备 IO 速率按平台拆分：macOS 读 IOKit，其余平台用 gopsutil。
+	// 全量输出、只排序不截断，与 Linux 路径保持一致。
 	ioList := c.collectDiskIO(dt)
-	sort.Slice(ioList, func(i, j int) bool {
-		return ioList[i].ReadBPS+ioList[i].WriteBPS > ioList[j].ReadBPS+ioList[j].WriteBPS
-	})
-	if len(ioList) > 8 {
-		ioList = ioList[:8]
-	}
+	sortDiskIOByThroughput(ioList)
 	return Disk{Partitions: parts, IO: ioList}
 }
 

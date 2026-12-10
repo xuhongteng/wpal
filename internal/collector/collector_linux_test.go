@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -289,6 +290,51 @@ func TestCollectDiskIOCumulativeAndRates(t *testing.T) {
 	}
 	if d.InFlight != 3 {
 		t.Fatalf("在途 IO 错误：%d", d.InFlight)
+	}
+}
+
+// TestCollectDiskIONoTruncation 设备数超过旧的 8 条上限时必须全量输出。
+// 截断会让 /metrics 的 device series 随负载时有时无，也会让总吞吐漏算排在后面的设备。
+func TestCollectDiskIONoTruncation(t *testing.T) {
+	procDir := t.TempDir()
+	t.Setenv("MON_PROC_ROOT", procDir)
+
+	// 12 块设备；sectors 为第 i 台设备的写扇区数
+	write := func(sectors func(i int) uint64) {
+		var sb strings.Builder
+		for i := 0; i < 12; i++ {
+			// 字段：major minor name rd_ios rd_merges rd_sectors rd_ticks
+			//       wr_ios wr_merges wr_sectors wr_ticks in_flight
+			sb.WriteString(fmt.Sprintf("   8       %d sd%c 0 0 0 0 1 0 %d 0 0\n",
+				i, 'a'+i, sectors(i)))
+		}
+		if err := os.WriteFile(filepath.Join(procDir, "diskstats"), []byte(sb.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	c := &linuxCollector{prevDisk: map[string]diskCounter{}}
+
+	// 首帧全部为 0，只建立差分基准
+	write(func(int) uint64 { return 0 })
+	if got := c.collectDiskIO(1.0); len(got) != 0 {
+		t.Fatalf("首帧只建立基准，不应产出记录，得到 %d 条", len(got))
+	}
+
+	// 次帧每台设备写入 (i+1)*1000 个扇区，吞吐随序号递增
+	write(func(i int) uint64 { return uint64(i+1) * 1000 })
+	got := c.collectDiskIO(1.0)
+	if len(got) != 12 {
+		t.Fatalf("12 块设备应全量输出，得到 %d 条", len(got))
+	}
+	// 吞吐降序：最忙的 sdl 排第一，最闲的 sda 排最后
+	if got[0].Name != "sdl" || got[len(got)-1].Name != "sda" {
+		t.Fatalf("排序不对：首 %s 尾 %s", got[0].Name, got[len(got)-1].Name)
+	}
+	for i := 1; i < len(got); i++ {
+		if got[i-1].WriteBPS < got[i].WriteBPS {
+			t.Fatalf("第 %d 条吞吐高于前一条，排序被破坏", i)
+		}
 	}
 }
 

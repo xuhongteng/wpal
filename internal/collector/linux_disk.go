@@ -290,11 +290,7 @@ func (c *linuxCollector) collectDiskIO(dt float64) []DiskIO {
 	}
 	c.prevDisk = cur
 
-	sort.Slice(out, func(i, j int) bool {
-		return out[i].ReadBPS+out[i].WriteBPS > out[j].ReadBPS+out[j].WriteBPS
-	})
-	if len(out) > 8 {
-		out = out[:8]
-	}
+	// 全量输出、只排序不截断，排序规则与 macOS / Windows 共用同一个函数。
+	sortDiskIOByThroughput(out)
 	return out
 }

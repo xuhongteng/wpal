@@ -1,5 +1,7 @@
 package collector
 
+import "sort"
+
 // 本文件放置各平台共用的工具函数。
 //
 // 注意：不要把这里的东西放进带 build tag 的文件里——
@@ -30,6 +32,23 @@ func hasAnyPrefix(s string, prefixes []string) bool {
 		}
 	}
 	return false
+}
+
+// sortDiskIOByThroughput 按读写总吞吐降序排列块设备，吞吐相同时按设备名升序。
+//
+// 三平台共用这一套排序，且一律全量输出、不做条数截断：截断会让设备集合随负载
+// 变化，/metrics 里的 device series 时有时无、rate() 在设备掉出榜单时断档，
+// 看板 KPI 与历史曲线里的总吞吐也会漏算排在后面的设备。排序仍然保留，
+// 前端只展示最忙的几条，需要的正是排在前面的那几个。
+func sortDiskIOByThroughput(list []DiskIO) {
+	sort.Slice(list, func(i, j int) bool {
+		ti := list[i].ReadBPS + list[i].WriteBPS
+		tj := list[j].ReadBPS + list[j].WriteBPS
+		if ti != tj {
+			return ti > tj
+		}
+		return list[i].Name < list[j].Name
+	})
 }
 
 // realFS 是计入容量看板的真实文件系统，其余（tmpfs/overlay/squashfs…）忽略。

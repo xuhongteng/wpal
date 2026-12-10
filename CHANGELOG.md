@@ -7,7 +7,7 @@
 
 [中文](CHANGELOG.md) · [English](CHANGELOG.en.md)
 
-## [未发布]
+## [1.1.0] - 2026-12-11
 
 ### 新增
 
@@ -36,6 +36,8 @@
 - 四套原有皮肤统一为克制视觉语言：页眉与卡片去掉辉光和四角折角、只留发丝边框，主视觉重写为哑光形体，负载只做隐式表达（转速、起伏、微粒密度、边缘色温），图表关闭曲线外晕与流光束。
 - 修正 macOS 上 `utun` / `awdl` / `llw` 等虚拟网卡未被过滤、混入网卡列表与吞吐统计的问题。
 - macOS 块设备列表改为按吞吐降序输出（此前直接按 map 遍历顺序，前端块设备列表会逐帧跳变）。
+- Linux、macOS 与 Windows 三端的逐设备磁盘 I/O 均不再截断到前 8 块设备，统一全量输出并按吞吐降序排列（同吞吐按设备名）。截断会让 `/metrics` 的 `device` series 随负载时有时无、`rate()` 断档，也会让看板 KPI 与历史曲线里的总吞吐漏算排在后面的设备。
+- 空闲 RSS 预算按平台实测校准：AGENTS.md、CONTRIBUTING 与 docs/DEVELOPMENT 原先写的单一「≤ 12 MiB」与实测不符（macOS 默认配置约 19 MiB、headless 约 18 MiB），现改为分平台上限并与 README 口径统一；同时修正 CONTRIBUTING 中「用 `make verify` 校验 RSS」的错误说明 —— `make verify` 并不测量内存占用。
 
 ## [1.0.0] - 2026-10-27
 
@@ -76,5 +78,5 @@
 - 平台本身不存在的指标（macOS/Windows 的 inode、非 Linux 的 steal time）
   上报为 `0`，而不是让快照失败。
 
-[未发布]: https://github.com/xuhongteng/wpal/compare/v1.0.0...HEAD
+[1.1.0]: https://github.com/xuhongteng/wpal/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/xuhongteng/wpal/releases/tag/v1.0.0

@@ -27,7 +27,7 @@ Wpal 的核心价值在于**体积小、依赖少**。提改动时请守住这�
 | 预算项 | 上限 | 校验方式 |
 |---|---|---|
 | 二进制体积 | 每平台 ≤ 12 MB | `make cross` + CI 体积检查 |
-| 空闲 RSS | ≤ 12 MiB | `make verify` |
+| 空闲 RSS | Linux ≤ 12 MiB、macOS ≤ 20 MiB（默认配置，含 WebUI 与历史） | 人工实测 `ps -o rss= -p <pid>`；`make verify` 不覆盖此项 |
 | 运行时依赖 | 无 | 不用 cgo，不引入外部数据库 |
 
 把二进制体积推超预算的 Pull Request 不会合入，除非有充分理由。
