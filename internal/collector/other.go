@@ -28,7 +28,7 @@ type otherCollector struct {
 	prevTotalCPU cpu.TimesStat
 	hasPrevTotal bool
 	prevPerCore  []cpu.TimesStat
-	prevDisk     map[string]disk.IOCountersStat
+	prevDisk     map[string]diskCounter
 	prevNet      map[string]net.IOCountersStat
 	prevProc     map[int32]float64
 	prevAt       time.Time
@@ -64,7 +64,7 @@ func newCollector(opts Options) Collector {
 	}
 	return &otherCollector{
 		opts:      opts,
-		prevDisk:  map[string]disk.IOCountersStat{},
+		prevDisk:  map[string]diskCounter{},
 		prevNet:   map[string]net.IOCountersStat{},
 		prevProc:  map[int32]float64{},
 		prevAt:    time.Now(),
@@ -324,45 +324,8 @@ func (c *otherCollector) collectDisk(dt float64) Disk {
 	}
 	sort.Slice(parts, func(i, j int) bool { return parts[i].Mount < parts[j].Mount })
 
-	ioList := []DiskIO{}
-	cur, err := disk.IOCounters()
-	if err == nil {
-		for name, c2 := range cur {
-			p, ok := c.prevDisk[name]
-			if !ok {
-				continue
-			}
-			dReadCount := int64(c2.ReadCount) - int64(p.ReadCount)
-			dWriteCount := int64(c2.WriteCount) - int64(p.WriteCount)
-			readBPS := float64(int64(c2.ReadBytes)-int64(p.ReadBytes)) / dt
-			writeBPS := float64(int64(c2.WriteBytes)-int64(p.WriteBytes)) / dt
-			readIOPS := float64(dReadCount) / dt
-			writeIOPS := float64(dWriteCount) / dt
-			busy := 0.0
-			awaitMS := 0.0
-			dTime := float64(int64(c2.ReadTime)-int64(p.ReadTime)) + float64(int64(c2.WriteTime)-int64(p.WriteTime))
-			if dTime > 0 {
-				busy = dTime / 1000.0 / dt * 100.0
-				if busy > 100 {
-					busy = 100
-				}
-				dIOs := dReadCount + dWriteCount
-				if dIOs > 0 {
-					awaitMS = round2(dTime / float64(dIOs))
-				}
-			}
-			ioList = append(ioList, DiskIO{
-				Name:      name,
-				ReadBPS:   max0(readBPS),
-				WriteBPS:  max0(writeBPS),
-				ReadIOPS:  max0(readIOPS),
-				WriteIOPS: max0(writeIOPS),
-				Busy:      round2(busy),
-				AwaitMS:   awaitMS,
-			})
-		}
-		c.prevDisk = cur
-	}
+	// 设备 IO 速率按平台拆分：macOS 读 IOKit，其余平台用 gopsutil。
+	ioList := c.collectDiskIO(dt)
 	sort.Slice(ioList, func(i, j int) bool {
 		return ioList[i].ReadBPS+ioList[i].WriteBPS > ioList[j].ReadBPS+ioList[j].WriteBPS
 	})

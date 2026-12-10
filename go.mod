@@ -4,6 +4,7 @@ go 1.23.4
 
 require (
 	github.com/coder/websocket v1.8.12
+	github.com/ebitengine/purego v0.10.0
 	github.com/shirou/gopsutil/v4 v4.24.5
 	golang.org/x/sys v0.20.0
 	gopkg.in/yaml.v3 v3.0.1
