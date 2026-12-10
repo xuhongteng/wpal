@@ -51,7 +51,8 @@ Wpal - 轻量级跨平台服务器资源监控看板，单个静态二进制、�
 - 不引入新的运行时依赖——依赖预算是产品承诺的一部分。
   唯一例外是 `github.com/ebitengine/purego`：仅 darwin 构建使用，用来在不开 cgo 的前提下
   调用 IOKit 读取块设备统计（`internal/collector/other_diskio_darwin.go`）。
-- 体积预算：每个平台二进制 ≤ 12 MB，空闲 RSS ≤ 12 MiB。
+- 体积预算：每个平台二进制 ≤ 12 MB；空闲 RSS 按平台实测基线把关，不设单一跨平台上限
+  （Linux 约 11.5 MB，macOS 约 17–20 MB，口径见 README 的内存说明）。
 - 平台无法提供的指标必须上报 `0`，既不能省略字段，也不能让整个快照失败。
 
 ## Testing instructions

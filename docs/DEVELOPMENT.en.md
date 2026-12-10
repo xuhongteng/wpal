@@ -124,6 +124,6 @@ differ for reasons that have nothing to do with correctness.
 | Budget | Limit |
 |---|---|
 | Binary size | ≤ 12 MB per platform |
-| Idle RSS | ≤ 12 MiB |
+| Idle RSS | ≤ 12 MiB on Linux, ≤ 20 MiB on macOS (default config: WebUI + history; see README for the measurement note) |
 | Runtime dependencies | none |
 | New Go dependencies | discuss in an issue first |

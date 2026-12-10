@@ -29,7 +29,7 @@ a change, please keep these budgets in mind:
 | Budget | Limit | Enforced by |
 |---|---|---|
 | Binary size | ≤ 12 MB per platform | `make cross` + CI size check |
-| Idle RSS | ≤ 12 MiB | `make verify` |
+| Idle RSS | ≤ 12 MiB on Linux, ≤ 20 MiB on macOS (default config: WebUI + history) | measured by hand with `ps -o rss= -p <pid>`; `make verify` does not cover this |
 | Runtime dependencies | none | no cgo, no external DB |
 
 A pull request that pushes the binary over the size budget will not be merged

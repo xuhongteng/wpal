@@ -7,7 +7,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.1.0] - 2026-12-11
 
 ### Added
 
@@ -36,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Unified the four existing styles under a restrained visual language: header and cards drop glow and corner brackets for hairline borders, heroes are rewritten as matte forms, system load is expressed implicitly (speed, amplitude, particle density, edge color temperature), and charts disable the curve halo and flow beam.
 - Fixed virtual NICs such as `utun` / `awdl` / `llw` not being filtered on macOS, which leaked them into the interface list and throughput totals.
 - The macOS block device list is now sorted by throughput; it previously followed Go map iteration order, so the dashboard's device list jumped around every frame.
+- Linux per-device disk I/O is no longer truncated to the busiest 8 devices. Truncation made the `device` series on `/metrics` appear and disappear with load (breaking `rate()`), and made the dashboard KPI and history curve under-count total throughput; macOS and Windows never truncated, so all three platforms now behave the same.
+- Calibrated the idle RSS budget per platform: AGENTS.md, CONTRIBUTING and docs/DEVELOPMENT stated a flat "≤ 12 MiB", which does not match measurements (about 19 MiB in the default config and 18 MiB headless on macOS). They now carry per-platform limits consistent with the README, and CONTRIBUTING no longer claims `make verify` checks RSS — it does not measure memory at all.
 
 ## [1.0.0] - 2026-10-27
 
@@ -82,5 +84,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Platform metrics that do not exist (inode on macOS/Windows, steal time on
   non-Linux) are reported as `0` instead of failing the snapshot.
 
-[Unreleased]: https://github.com/xuhongteng/wpal/compare/v1.0.0...HEAD
+[1.1.0]: https://github.com/xuhongteng/wpal/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/xuhongteng/wpal/releases/tag/v1.0.0

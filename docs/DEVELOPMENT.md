@@ -117,6 +117,6 @@ make verify-a1    # 只跑字段对比
 | 预算项 | 上限 |
 |---|---|
 | 二进制体积 | 每平台 ≤ 12 MB |
-| 空闲 RSS | ≤ 12 MiB |
+| 空闲 RSS | Linux ≤ 12 MiB、macOS ≤ 20 MiB（默认配置，含 WebUI 与历史；实测口径见 README） |
 | 运行时依赖 | 无（macOS 采集磁盘统计时 dlopen 系统自带的 IOKit / CoreFoundation 框架） |
 | 新增 Go 依赖 | 先在 issue 里讨论（现有例外：`github.com/ebitengine/purego`，仅 darwin 构建使用） |
