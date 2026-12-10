@@ -258,10 +258,17 @@
       group: 'telemetry',
       liveFlow: flow,
       renderStyle,
+      // 内置皮肤统一采用克制语言：关闭曲线外晕与流光束，只留一根干净的线
+      softLine: true,
+      // 极致简约再进一步：连压低后的外晕与端点呼吸光环都去掉
+      bareLine: skinSpec.id === 'minimal',
       emptyText: t('chart.waiting'),
       grid: GRID,
       axisPointer: { lineStyle: { color: colors.pointer } },
     };
+    // 极致简约：面积填充压到几乎不可见，图表只留线条；其余皮肤沿用原浓度
+    const areaK = skinSpec.id === 'minimal' ? 0.2 : 1;
+    const area = (hex, topA, botA) => flatArea(hex, topA * areaK, botA * areaK);
     const tip = (valFmt) => ({
       backgroundColor: colors.tooltipBg,
       borderColor: colors.tooltipBorder,
@@ -280,9 +287,9 @@
         splitLine: { lineStyle: { color: colors.grid } },
       },
       series: [
-        { name: t('lg.user'), renderStyle, stack: 'c', lineStyle: { width: 0 }, areaStyle: flatArea(colors.cpuUser, 0.44, 0.04), data: [] },
-        { name: t('lg.system'), renderStyle, stack: 'c', lineStyle: { width: 0 }, areaStyle: flatArea(colors.cpuSys, 0.36, 0.04), data: [] },
-        { name: 'I/O', renderStyle, stack: 'c', lineStyle: { width: 0 }, areaStyle: flatArea(colors.iowait, 0.42, 0.04), data: [] },
+        { name: t('lg.user'), renderStyle, stack: 'c', lineStyle: { width: 0 }, areaStyle: area(colors.cpuUser, 0.44, 0.04), data: [] },
+        { name: t('lg.system'), renderStyle, stack: 'c', lineStyle: { width: 0 }, areaStyle: area(colors.cpuSys, 0.36, 0.04), data: [] },
+        { name: 'I/O', renderStyle, stack: 'c', lineStyle: { width: 0 }, areaStyle: area(colors.iowait, 0.42, 0.04), data: [] },
         { name: 'Total', renderStyle, lineStyle: { width: 2, color: colors.cpu }, data: [] },
       ],
     }, true);
@@ -298,8 +305,8 @@
         splitLine: { lineStyle: { color: colors.grid } },
       },
       series: [
-        { name: t('lg.used'), renderStyle, lineStyle: { width: 2, color: colors.mem }, areaStyle: flatArea(colors.mem, 0.28, 0.03), data: [] },
-        { name: t('lg.swap'), renderStyle, lineStyle: { width: 1.5, color: colors.swap, type: 'dashed' }, areaStyle: flatArea(colors.swap, 0.08, 0.01), data: [] },
+        { name: t('lg.used'), renderStyle, lineStyle: { width: 2, color: colors.mem }, areaStyle: area(colors.mem, 0.28, 0.03), data: [] },
+        { name: t('lg.swap'), renderStyle, lineStyle: { width: 1.5, color: colors.swap, type: 'dashed' }, areaStyle: area(colors.swap, 0.08, 0.01), data: [] },
       ],
     }, true);
 
@@ -313,8 +320,8 @@
         splitLine: { lineStyle: { color: colors.grid } },
       },
       series: [
-        { name: t('lg.read'), renderStyle, lineStyle: { width: 2, color: colors.diskRead }, areaStyle: flatArea(colors.diskRead, 0.26, 0.02), data: [] },
-        { name: t('lg.write'), renderStyle, lineStyle: { width: 1.8, color: colors.diskWrite }, areaStyle: flatArea(colors.diskWrite, 0.22, 0.02), data: [] },
+        { name: t('lg.read'), renderStyle, lineStyle: { width: 2, color: colors.diskRead }, areaStyle: area(colors.diskRead, 0.26, 0.02), data: [] },
+        { name: t('lg.write'), renderStyle, lineStyle: { width: 1.8, color: colors.diskWrite }, areaStyle: area(colors.diskWrite, 0.22, 0.02), data: [] },
       ],
     }, true);
 
@@ -328,8 +335,8 @@
         splitLine: { lineStyle: { color: colors.grid } },
       },
       series: [
-        { name: 'RX', renderStyle, lineStyle: { width: 2, color: colors.netRx }, areaStyle: flatArea(colors.netRx, 0.28, 0.02), data: [] },
-        { name: 'TX', renderStyle, lineStyle: { width: 1.8, color: colors.netTx }, areaStyle: flatArea(colors.netTx, 0.22, 0.02), data: [] },
+        { name: 'RX', renderStyle, lineStyle: { width: 2, color: colors.netRx }, areaStyle: area(colors.netRx, 0.28, 0.02), data: [] },
+        { name: 'TX', renderStyle, lineStyle: { width: 1.8, color: colors.netTx }, areaStyle: area(colors.netTx, 0.22, 0.02), data: [] },
       ],
     }, true);
 

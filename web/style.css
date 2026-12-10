@@ -1,89 +1,92 @@
 /* Wpal 大屏科幻指挥台样式系统：
-   通过 data-skin 与 data-layout 属性驱动 4 套视觉美学与 2 套驾驶舱布局，无外部框架依赖。 */
+   通过 data-skin 与 data-layout 属性驱动 5 套视觉美学与 2 套驾驶舱布局，无外部框架依赖。 */
 
 :root {
-  --bg-base: #040d14;
-  --bg-radial-1: rgba(0, 240, 255, 0.14);
-  --bg-radial-2: rgba(0, 229, 168, 0.10);
-  --panel-bg: rgba(7, 23, 35, 0.78);
-  --panel-bg-strong: rgba(5, 17, 27, 0.92);
-  --border: rgba(0, 240, 255, 0.24);
-  --border-bright: rgba(0, 240, 255, 0.65);
-  --glow: 0 0 18px rgba(0, 240, 255, 0.14);
-  --accent: #00f0ff;
-  --accent-2: #00e5a8;
-  --accent-3: #38bdf8;
+  /* 默认皮肤（cyber-fluid）的调色板；其余皮肤在下方各自的块里覆盖。
+     边框 / 辉光 / 徽标底色由文件末尾的克制设计语言块统一给出。 */
+  --bg-base: #0a0c0f;
+  --bg-radial-1: rgba(56, 189, 248, 0.05);
+  --bg-radial-2: rgba(45, 212, 191, 0.03);
+  --panel-bg: rgba(18, 21, 26, 0.72);
+  --panel-bg-strong: rgba(13, 16, 20, 0.94);
+  --accent: #38bdf8;
+  --accent-2: #2dd4bf;
+  --accent-3: #818cf8;
   --warn: #f59e0b;
-  --danger: #ff4d6d;
-  --text: #dcf6ff;
-  --muted: #6aa4b8;
-  --radius: 8px;
-  --crest-bg: linear-gradient(180deg, rgba(0, 240, 255, 0.22), rgba(7, 23, 35, 0.92));
+  --danger: #f87171;
+  --text: #e6edf3;
+  --muted: #8b98a5;
+  --radius: 12px;
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-mono: "SF Mono", "JetBrains Mono", Menlo, Monaco, Consolas, monospace;
 }
 
-/* 风格 B：全息星轨（深空紫罗兰 + 霓虹天青/品红 + 磨砂玻璃） */
+/* 风格 B：全息星轨（深空紫罗兰 + 磨砂玻璃，圆角 10px） */
 html[data-skin="holo-orbit"] {
-  --bg-base: #0b0618;
-  --bg-radial-1: rgba(168, 85, 247, 0.22);
-  --bg-radial-2: rgba(56, 189, 248, 0.14);
-  --panel-bg: rgba(20, 12, 42, 0.64);
-  --panel-bg-strong: rgba(15, 9, 32, 0.90);
-  --border: rgba(168, 85, 247, 0.30);
-  --border-bright: rgba(56, 189, 248, 0.68);
-  --glow: 0 0 22px rgba(168, 85, 247, 0.18);
-  --accent: #38bdf8;
-  --accent-2: #a855f7;
+  --bg-base: #0b0a12;
+  --bg-radial-1: rgba(167, 139, 250, 0.06);
+  --bg-radial-2: rgba(56, 189, 248, 0.03);
+  --panel-bg: rgba(22, 19, 32, 0.62);
+  --panel-bg-strong: rgba(16, 14, 24, 0.94);
+  --accent: #a78bfa;
+  --accent-2: #38bdf8;
   --accent-3: #f472b6;
-  --warn: #fbbf24;
+  --warn: #f59e0b;
   --danger: #fb7185;
-  --text: #f1ebff;
-  --muted: #9b8ec4;
+  --text: #ece9f5;
+  --muted: #9a93b0;
   --radius: 10px;
-  --crest-bg: linear-gradient(180deg, rgba(168, 85, 247, 0.28), rgba(20, 12, 42, 0.92));
 }
 
-/* 风格 C：量子动态（深海青绿光晕 + 冰青/翡翠/琥珀高对比线框） */
+/* 风格 C：量子动态（深海青绿，圆角 6px） */
 html[data-skin="quantum"] {
-  --bg-base: #02131b;
-  --bg-radial-1: rgba(34, 211, 238, 0.18);
-  --bg-radial-2: rgba(45, 212, 191, 0.12);
-  --panel-bg: rgba(4, 26, 36, 0.78);
-  --panel-bg-strong: rgba(3, 20, 28, 0.94);
-  --border: rgba(45, 212, 191, 0.26);
-  --border-bright: rgba(34, 211, 238, 0.72);
-  --glow: 0 0 18px rgba(34, 211, 238, 0.14);
+  --bg-base: #080c0e;
+  --bg-radial-1: rgba(34, 211, 238, 0.05);
+  --bg-radial-2: rgba(45, 212, 191, 0.03);
+  --panel-bg: rgba(14, 20, 23, 0.76);
+  --panel-bg-strong: rgba(10, 15, 17, 0.94);
   --accent: #22d3ee;
   --accent-2: #2dd4bf;
   --accent-3: #f59e0b;
   --warn: #f59e0b;
   --danger: #f87171;
-  --text: #e0fbfc;
-  --muted: #6eb4bd;
+  --text: #e2f1f3;
+  --muted: #7f9ea3;
   --radius: 6px;
-  --crest-bg: linear-gradient(180deg, rgba(34, 211, 238, 0.22), rgba(4, 26, 36, 0.94));
 }
 
-/* 风格 D：动能战术 HUD（OLED 纯黑底 + 荧光绿/警戒琥珀 + 零圆角军事线框） */
+/* 风格 D：动能战术 HUD（近 OLED 黑 + 荧光绿，零圆角军事线框） */
 html[data-skin="kinetic-hud"] {
-  --bg-base: #060809;
-  --bg-radial-1: rgba(132, 204, 22, 0.10);
-  --bg-radial-2: rgba(250, 204, 21, 0.06);
-  --panel-bg: rgba(10, 14, 11, 0.88);
-  --panel-bg-strong: rgba(7, 10, 8, 0.97);
-  --border: rgba(132, 204, 22, 0.26);
-  --border-bright: rgba(250, 204, 21, 0.75);
-  --glow: 0 0 14px rgba(132, 204, 22, 0.10);
-  --accent: #84cc16;
+  --bg-base: #070808;
+  --bg-radial-1: rgba(163, 230, 53, 0.04);
+  --bg-radial-2: rgba(250, 204, 21, 0.02);
+  --panel-bg: rgba(12, 14, 12, 0.88);
+  --panel-bg-strong: rgba(9, 11, 9, 0.97);
+  --accent: #a3e635;
   --accent-2: #facc15;
-  --accent-3: #22c55e;
+  --accent-3: #4ade80;
   --warn: #facc15;
   --danger: #ef4444;
-  --text: #ecfccb;
-  --muted: #7a9456;
+  --text: #e9f0d8;
+  --muted: #8a9a6b;
   --radius: 2px;
-  --crest-bg: linear-gradient(180deg, rgba(132, 204, 22, 0.20), rgba(10, 14, 11, 0.96));
+}
+
+/* 风格 E：极致简约（中性灰阶，零圆角零装饰，只靠发丝线与留白建立层级） */
+html[data-skin="minimal"] {
+  --bg-base: #0a0a0b;
+  --bg-radial-1: transparent;
+  --bg-radial-2: transparent;
+  --panel-bg: transparent;
+  --panel-bg-strong: rgba(10, 10, 11, 0.96);
+  --accent: #ededef;
+  --accent-2: #a1a1a8;
+  --accent-3: #6b6b72;
+  --warn: #f59e0b;
+  --danger: #f87171;
+  --text: #ededef;
+  --muted: #7c7c84;
+  --radius: 0px;
 }
 
 *, *::before, *::after {
@@ -336,13 +339,6 @@ html[data-skin="kinetic-hud"] .crest-stripes {
 .seg.active {
   background: rgba(0, 240, 255, 0.16);
   color: var(--accent);
-}
-
-html[data-skin="holo-orbit"] .seg.active {
-  background: rgba(168, 85, 247, 0.26);
-}
-html[data-skin="kinetic-hud"] .seg.active {
-  background: rgba(132, 204, 22, 0.24);
 }
 
 .btn-hud {
@@ -698,10 +694,6 @@ html[data-skin="kinetic-hud"] .seg.active {
   background:
     radial-gradient(ellipse 75% 70% at 50% 48%, rgba(255, 255, 255, 0.025), rgba(2, 6, 12, 0.65) 75%),
     var(--panel-bg);
-}
-
-html[data-skin="kinetic-hud"] .hero-stage {
-  background: radial-gradient(circle at 50% 50%, rgba(132, 204, 22, 0.04), #040607 72%);
 }
 
 .hero-top-bar,
@@ -1149,6 +1141,25 @@ html[data-layout="compact"] .deck-bottom {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-auto-rows: 190px;
   }
+  /* 本断点把 .cockpit 改成 height: auto，容器不再有剩余空间可分配；
+     此时 deck-top / wing / 各卡片若仍是 flex-basis:0 就会被压成 0 高，
+     子元素溢出并与下半区重叠。统一改为按内容撑开，并给可滚动区一个上限。 */
+  .deck-top,
+  .wing,
+  .card-gauges,
+  .card-coreviz,
+  .card-storage,
+  .card-network {
+    flex: 0 0 auto;
+  }
+  .viz-cores {
+    flex: 0 0 auto;
+    height: 200px;
+  }
+  .detail-scroll {
+    flex: 0 0 auto;
+    max-height: 240px;
+  }
 }
 
 @media (max-width: 720px) {
@@ -1161,4 +1172,437 @@ html[data-layout="compact"] .deck-bottom {
   .search-input {
     width: 150px;
   }
+}
+
+/* ==================== 克制设计语言（内置皮肤共用） ====================
+   取向：更暗的近黑中性底、取消发光与折角装饰、靠排版与留白建立层级，
+   暖色只留给"需要注意"的语义。
+   各皮肤只在自己的 token 块里保留调色板与形态特征（圆角 / 磨砂 / 警示斜纹）。
+   registerSkin() 注册的自定义皮肤同样继承这套 chrome —— 它们本来就会回退到
+   内置的 hero 与组件渲染器，chrome 与渲染器保持一致才不会互相打架。 */
+
+html[data-skin] {
+  --border: rgba(255, 255, 255, 0.07);
+  --border-bright: rgba(255, 255, 255, 0.16);
+  --glow: none;
+  --crest-bg: transparent;
+}
+
+/* 工程点阵在克制风格下只会增加噪点，直接移除 */
+html[data-skin] .grid-overlay {
+  display: none;
+}
+
+/* ---------- 页眉：取消梯形徽标与扫光，改成一条安静的细线 ---------- */
+html[data-skin] .hud-header {
+  background: rgba(10, 12, 15, 0.86);
+  border-bottom: 1px solid var(--border);
+  box-shadow: none;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+html[data-skin] .hud-crest {
+  height: auto;
+  padding: 0;
+  background: transparent;
+  border: none;
+  clip-path: none;
+  box-shadow: none;
+  overflow: visible;
+}
+
+html[data-skin] .hud-crest::after {
+  display: none;
+}
+
+html[data-skin] .crest-core {
+  padding: 0;
+  gap: 8px;
+}
+
+html[data-skin] .crest-brand {
+  font-size: 13px;
+  letter-spacing: 0.18em;
+  color: var(--text);
+  text-shadow: none;
+}
+
+html[data-skin] .crest-sub {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+
+html[data-skin] .node-pill {
+  padding: 3px 0;
+  background: transparent;
+  border-color: transparent;
+}
+
+html[data-skin] .status-badge,
+html[data-skin] .status-badge.is-paused,
+html[data-skin] .status-badge.is-off {
+  padding: 3px 4px;
+  background: transparent;
+  border-color: transparent;
+}
+
+html[data-skin] .status-dot {
+  box-shadow: none;
+}
+
+html[data-skin] .seg-group {
+  padding: 2px;
+  gap: 2px;
+  border-color: transparent;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+html[data-skin] .seg {
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+
+html[data-skin] .seg.active {
+  background: rgba(255, 255, 255, 0.10);
+  color: var(--text);
+}
+
+/* 按钮改成 ghost：默认无边框，悬停才浮出底色 */
+html[data-skin] .btn-hud {
+  height: 28px;
+  padding: 0 10px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+html[data-skin] .btn-hud:hover,
+html[data-skin] .btn-hud.active {
+  border-color: transparent;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  box-shadow: none;
+}
+
+html[data-skin] .skin-dot-preview {
+  box-shadow: none;
+}
+
+html[data-skin] .picker-menu {
+  padding: 4px;
+  border-color: var(--border);
+  border-radius: 10px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
+}
+
+html[data-skin] .picker-item {
+  border-radius: 8px;
+  font-weight: 500;
+}
+
+html[data-skin] .picker-item.active {
+  border-color: transparent;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text);
+}
+
+/* ---------- 卡片：去掉四角折角与辉光，只留发丝边框 ---------- */
+html[data-skin] .cockpit {
+  gap: 10px;
+  padding: 10px 14px 8px;
+}
+
+html[data-skin] .deck-top,
+html[data-skin] .wing,
+html[data-skin] .deck-bottom {
+  gap: 10px;
+}
+
+html[data-skin] .hud-card {
+  background: var(--panel-bg);
+  border-color: var(--border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  transition: border-color 0.2s ease;
+}
+
+html[data-skin] .hud-card:hover {
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+html[data-skin] .hud-card::before,
+html[data-skin] .hud-card::after {
+  display: none;
+}
+
+html[data-skin] .card-head,
+html[data-skin] .panel-head {
+  padding: 9px 14px 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  background: transparent;
+}
+
+html[data-skin] .card-title,
+html[data-skin] .panel-title {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+html[data-skin] .card-meta,
+html[data-skin] .panel-meta {
+  color: rgba(139, 152, 165, 0.72);
+}
+
+html[data-skin] .banner-info {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: var(--border);
+}
+
+/* ---------- 左翼：弧形表承担 CPU/RAM 读数，隐藏重复的 KPI tile ---------- */
+html[data-skin] .viz-gauges {
+  height: 128px;
+}
+
+html[data-skin] .kpi-mini-grid {
+  gap: 0;
+  padding: 2px 14px 12px;
+  border-top: none;
+}
+
+/* CPU / RAM 已由上方弧形表读出，这里只保留磁盘与网络，避免同一个数字出现两次 */
+html[data-skin] .kpi-mini-grid .kpi-mini:nth-child(1),
+html[data-skin] .kpi-mini-grid .kpi-mini:nth-child(2) {
+  display: none;
+}
+
+html[data-skin] .kpi-mini {
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+}
+
+html[data-skin] .kpi-mini .m-label {
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+html[data-skin] .kpi-mini .m-val {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* 逐核信息已由画布分段环表达，不再重复一排细条 */
+html[data-skin] .core-grid {
+  display: none;
+}
+
+/* ---------- 中央视觉核 ---------- */
+html[data-skin] .hero-stage {
+  background: var(--panel-bg);
+}
+
+html[data-skin] .hero-top-bar,
+html[data-skin] .hero-bottom-bar {
+  padding: 9px 14px;
+  border-color: rgba(255, 255, 255, 0.05);
+}
+
+html[data-skin] .hero-title {
+  color: var(--text);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+/* ---------- 右翼明细：细条、去底色、留白优先 ---------- */
+html[data-skin] .detail-scroll {
+  padding: 10px 14px;
+}
+
+html[data-skin] .detail-scroll::-webkit-scrollbar-thumb,
+html[data-skin] .table-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+html[data-skin] .sub-label {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: rgba(139, 152, 165, 0.75);
+}
+
+html[data-skin] .mem-mini-rows {
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+html[data-skin] .row-bar {
+  height: 3px;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+html[data-skin] .row-bar-fill {
+  background: var(--accent);
+}
+
+html[data-skin] .row-bar-fill.is-warn {
+  background: var(--warn);
+}
+
+html[data-skin] .row-bar-fill.is-danger {
+  background: var(--danger);
+}
+
+html[data-skin] .io-row {
+  padding: 2px 0;
+  background: transparent;
+  border-radius: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+html[data-skin] .tcp-chip {
+  padding: 2px 7px;
+  border-color: rgba(255, 255, 255, 0.06);
+  border-radius: 6px;
+  background: transparent;
+}
+
+html[data-skin] .tcp-chip strong {
+  color: var(--text);
+}
+
+/* ---------- 进程抽屉 ---------- */
+html[data-skin] .drawer {
+  border-left-color: var(--border);
+  box-shadow: -24px 0 60px rgba(0, 0, 0, 0.6);
+}
+
+html[data-skin] .search-input {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: var(--border);
+}
+
+html[data-skin] .table-scroll {
+  border-color: rgba(255, 255, 255, 0.05);
+}
+
+
+/* ---------- 各皮肤保留的形态特征 ---------- */
+/* 动能战术 HUD 的线框身份靠带色相的发丝边框维持（零圆角与警示斜纹见上方各自规则），
+   只把霓虹辉光去掉，不把它压成和别的皮肤完全一样的中性边框。 */
+html[data-skin="kinetic-hud"] {
+  --border: rgba(163, 230, 53, 0.16);
+  --border-bright: rgba(163, 230, 53, 0.34);
+}
+
+/* ---------- 风格 E：极致简约（在中性克制语言之上再摘掉一切容器） ----------
+   卡片不保留底色与四周边框，只留顶部一条发丝线；文字与画布统一贴齐同一条左边线，
+   控件退化成纯文字，靠间距而不是靠边框分组。 */
+html[data-skin="minimal"] {
+  --border: rgba(255, 255, 255, 0.06);
+  --border-bright: rgba(255, 255, 255, 0.16);
+}
+
+/* 环境光晕与点阵全部移除，页面只剩内容本身 */
+html[data-skin="minimal"] .ambient-bg {
+  display: none;
+}
+
+html[data-skin="minimal"] .hud-header {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+html[data-skin="minimal"] .hud-card {
+  background: transparent;
+  border-color: transparent;
+  border-top: 1px solid var(--border);
+  box-shadow: none;
+}
+
+html[data-skin="minimal"] .hud-card:hover {
+  border-color: transparent;
+  border-top-color: var(--border-bright);
+}
+
+html[data-skin="minimal"] .card-head,
+html[data-skin="minimal"] .panel-head {
+  padding: 8px 0 6px;
+  border-bottom: none;
+}
+
+html[data-skin="minimal"] .hero-top-bar,
+html[data-skin="minimal"] .hero-bottom-bar {
+  padding: 8px 0;
+  border-color: transparent;
+}
+
+html[data-skin="minimal"] .detail-scroll {
+  padding: 6px 0 0;
+}
+
+html[data-skin="minimal"] .kpi-mini-grid {
+  padding: 0 0 10px;
+}
+
+/* 分段器退化成纯文字标签，选中项只用一条下划线标记 */
+html[data-skin="minimal"] .seg-group {
+  padding: 0;
+  gap: 14px;
+  background: transparent;
+}
+
+html[data-skin="minimal"] .seg {
+  padding: 4px 0;
+  border-radius: 0;
+}
+
+html[data-skin="minimal"] .seg.active {
+  background: transparent;
+  color: var(--text);
+  box-shadow: inset 0 -1px 0 var(--text);
+}
+
+html[data-skin="minimal"] .btn-hud {
+  padding: 0 6px;
+}
+
+html[data-skin="minimal"] .picker-menu,
+html[data-skin="minimal"] .picker-item {
+  border-radius: 0;
+}
+
+html[data-skin="minimal"] .picker-menu {
+  background: var(--panel-bg-strong);
+}
+
+html[data-skin="minimal"] .tcp-chip {
+  padding: 2px 0;
+  border-color: transparent;
+}
+
+html[data-skin="minimal"] .row-bar {
+  height: 2px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+html[data-skin="minimal"] .mem-mini-rows {
+  border-top: none;
+}
+
+/* 展开按钮退化成一行纯文字 */
+html[data-skin="minimal"] .list-toggle {
+  padding: 2px 0;
+  border-color: transparent;
+  border-radius: 0;
+  color: var(--muted);
 }
