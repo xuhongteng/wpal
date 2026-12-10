@@ -3,8 +3,14 @@ package server
 import (
 	"bytes"
 	"net/http"
+	"os"
+	"runtime"
 	"sort"
 	"strconv"
+	"sync"
+	"time"
+
+	"github.com/shirou/gopsutil/v4/process"
 
 	"mon/internal/collector"
 	"mon/internal/config"
@@ -17,7 +23,9 @@ import (
 //  1. 零第三方依赖：不引入重量级 Prometheus SDK，纯依靠 bytes.Buffer 与 strconv 实现；
 //  2. 严格按 metric family 分组输出：每个指标族先输出 HELP/TYPE，再连续输出全部样本行，绝不交错；
 //  3. 命名契约对齐官方 Prometheus node_exporter，并导出服务器排障所需的细分指标。
-func formatPrometheusMetrics(snap *collector.Snapshot, cfg config.AgentConfig) []byte {
+//
+// interval 是热档采样间隔：速率类指标按它做差分，导出后抓取端才能知道瞬时值的实际窗口。
+func formatPrometheusMetrics(snap *collector.Snapshot, cfg config.AgentConfig, interval time.Duration) []byte {
 	if snap == nil {
 		return []byte("# wpal: no snapshot available yet\n")
 	}
@@ -58,6 +66,22 @@ func formatPrometheusMetrics(snap *collector.Snapshot, cfg config.AgentConfig) [
 		"os":      ver.OS,
 		"arch":    ver.Arch,
 	})
+
+	// 1.1 探针自身可观测性：既是「轻量」承诺的量化证据，也是抓取端判断数据是否陈旧的第一现场。
+	// 指标族始终输出，读取失败时上报 0，避免 series 时有时无导致告警表达式断档。
+	writeMetric("wpal_exporter_resident_memory_bytes", "Resident memory size of the Wpal process in bytes", "gauge", float64(selfRSS()), nil)
+	writeMetric("wpal_exporter_goroutines", "Number of goroutines in the Wpal process", "gauge", float64(runtime.NumGoroutine()), nil)
+	if interval > 0 {
+		writeMetric("wpal_collect_interval_seconds", "Hot-tier sampling interval in seconds (window of all exported rate metrics)", "gauge", interval.Seconds(), nil)
+	}
+	if snap.TS > 0 {
+		// 采样循环卡住时快照不会更新，抓取端只能靠这个年龄发现「抓到的是旧数据」。
+		age := time.Since(time.Unix(int64(snap.TS), 0)).Seconds()
+		if age < 0 {
+			age = 0
+		}
+		writeMetric("wpal_snapshot_age_seconds", "Age of the exported snapshot in seconds", "gauge", age, nil)
+	}
 
 	if snap.Host.Uptime > 0 {
 		writeMetric("node_boot_time_seconds", "Node boot time in seconds since epoch", "gauge", snap.Host.BootTime, nil)
@@ -198,10 +222,50 @@ func formatPrometheusMetrics(snap *collector.Snapshot, cfg config.AgentConfig) [
 				strconv.FormatFloat(d.Busy/100.0, 'f', 4, 64))
 		}
 
-		writeHeader(&buf, "wpal_disk_await_ms", "Average disk I/O wait latency in milliseconds", "gauge")
+		// 毫秒口径保留给既有看板与告警规则；新接入方请用下面的秒口径。
+		writeHeader(&buf, "wpal_disk_await_ms", "Average disk I/O wait latency in milliseconds (deprecated: use wpal_disk_await_seconds)", "gauge")
 		for _, d := range snap.Disk.IO {
 			writeSample(&buf, "wpal_disk_await_ms", globalLabels, map[string]string{"device": d.Name},
 				strconv.FormatFloat(d.AwaitMS, 'f', 2, 64))
+		}
+
+		writeHeader(&buf, "wpal_disk_await_seconds", "Average disk I/O wait latency in seconds", "gauge")
+		for _, d := range snap.Disk.IO {
+			writeSample(&buf, "wpal_disk_await_seconds", globalLabels, map[string]string{"device": d.Name},
+				strconv.FormatFloat(d.AwaitMS/1000.0, 'f', -1, 64))
+		}
+
+		writeHeader(&buf, "wpal_disk_io_in_flight", "Number of disk I/O requests currently in flight", "gauge")
+		for _, d := range snap.Disk.IO {
+			writeSample(&buf, "wpal_disk_io_in_flight", globalLabels, map[string]string{"device": d.Name},
+				strconv.FormatUint(d.InFlight, 10))
+		}
+
+		// 累计计数：上面的速率族窗口固定为一个采集周期，只适合看瞬时；
+		// 要按任意窗口聚合（rate/increase）必须用累计值自行差分。
+		// 统一用 wpal_ 前缀，避免与 node_exporter 的 node_disk_*_total 撞名造成重复 series。
+		writeHeader(&buf, "wpal_disk_read_bytes_total", "Total bytes read from disk since boot", "counter")
+		for _, d := range snap.Disk.IO {
+			writeSample(&buf, "wpal_disk_read_bytes_total", globalLabels, map[string]string{"device": d.Name},
+				strconv.FormatUint(d.ReadBytesTotal, 10))
+		}
+
+		writeHeader(&buf, "wpal_disk_written_bytes_total", "Total bytes written to disk since boot", "counter")
+		for _, d := range snap.Disk.IO {
+			writeSample(&buf, "wpal_disk_written_bytes_total", globalLabels, map[string]string{"device": d.Name},
+				strconv.FormatUint(d.WriteBytesTotal, 10))
+		}
+
+		writeHeader(&buf, "wpal_disk_reads_total", "Total disk read operations since boot", "counter")
+		for _, d := range snap.Disk.IO {
+			writeSample(&buf, "wpal_disk_reads_total", globalLabels, map[string]string{"device": d.Name},
+				strconv.FormatUint(d.ReadOpsTotal, 10))
+		}
+
+		writeHeader(&buf, "wpal_disk_writes_total", "Total disk write operations since boot", "counter")
+		for _, d := range snap.Disk.IO {
+			writeSample(&buf, "wpal_disk_writes_total", globalLabels, map[string]string{"device": d.Name},
+				strconv.FormatUint(d.WriteOpsTotal, 10))
 		}
 	}
 
@@ -362,12 +426,37 @@ func escapeLabelValue(buf *bytes.Buffer, s string) {
 	}
 }
 
+var (
+	selfProcOnce sync.Once
+	selfProc     *process.Process
+)
+
+// selfRSS 返回探针进程自身的常驻内存字节数。
+//
+// 读取失败时返回 0：按「平台无法提供的指标上报 0」的约定，不省略指标族，
+// 让抓取端始终能拿到一条稳定的 series。进程句柄只创建一次，重复抓取不再重复解析。
+func selfRSS() uint64 {
+	selfProcOnce.Do(func() {
+		if p, err := process.NewProcess(int32(os.Getpid())); err == nil {
+			selfProc = p
+		}
+	})
+	if selfProc == nil {
+		return 0
+	}
+	mi, err := selfProc.MemoryInfo()
+	if err != nil || mi == nil {
+		return 0
+	}
+	return mi.RSS
+}
+
 // handleMetrics 处理 /metrics 的 HTTP 请求，输出 Prometheus 文本指标。
 func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
 
 	snap := s.sampler.Latest()
-	payload := formatPrometheusMetrics(snap, s.opts.Agent)
+	payload := formatPrometheusMetrics(snap, s.opts.Agent, s.sampler.Interval())
 	_, _ = w.Write(payload)
 }
