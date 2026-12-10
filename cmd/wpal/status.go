@@ -208,16 +208,18 @@ func fmtDurationSec(sec float64) string {
 	return fmt.Sprintf("%dh%02dm%02ds", h, m, s%60)
 }
 
-func truncateStr(s string, max int) string {
-	if max <= 0 {
+// truncateStr 按字符（而非字节）截断字符串，超长时以省略号收尾。
+// 形参取名 limit 而非 max，避免遮蔽 Go 1.21+ 的内置 max 函数。
+func truncateStr(s string, limit int) string {
+	if limit <= 0 {
 		return ""
 	}
 	r := []rune(s)
-	if len(r) <= max {
+	if len(r) <= limit {
 		return s
 	}
-	if max <= 1 {
-		return string(r[:max])
+	if limit <= 1 {
+		return string(r[:limit])
 	}
-	return string(r[:max-1]) + "…"
+	return string(r[:limit-1]) + "…"
 }

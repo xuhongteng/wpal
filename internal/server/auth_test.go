@@ -84,7 +84,10 @@ func TestAuthProtectsEndpointsExceptHealth(t *testing.T) {
 	if loc := recQuery.Header().Get("Location"); loc != "/?lang=en" {
 		t.Fatalf("重定向地址应去掉 token 参数，得到 %q", loc)
 	}
-	cookies := recQuery.Result().Cookies()
+	// Result() 会构造一个带 Body 的 *http.Response，这里必须显式关闭，否则 bodyclose 会报错。
+	res := recQuery.Result()
+	defer res.Body.Close()
+	cookies := res.Cookies()
 	if len(cookies) == 0 || cookies[0].Name != authCookieName || cookies[0].Value != secret || !cookies[0].HttpOnly {
 		t.Fatalf("未正确下发 HttpOnly Cookie: %+v", cookies)
 	}

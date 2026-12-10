@@ -221,7 +221,7 @@ func (c *linuxCollector) collectHost(now time.Time) Host {
 func (c *linuxCollector) readOSName() string {
 	paths := []string{"/etc/os-release"}
 	if c.opts.HostRoot != "" {
-		paths = append([]string{filepath.Join(c.opts.HostRoot, "etc/os-release")}, paths...)
+		paths = append([]string{filepath.Join(c.opts.HostRoot, "etc", "os-release")}, paths...)
 	}
 	for _, p := range paths {
 		b, err := os.ReadFile(p)
