@@ -444,13 +444,13 @@ func (c *otherCollector) sampleTCP() (map[string]int, int) {
 // collectSys 汇总系统级指标。procCount 由 collectProcs 一并返回，
 // 避免为了拿进程数量再枚举一次进程表。
 func (c *otherCollector) collectSys(st procStats) Sys {
-	used, max := platformFileDescriptors()
+	used, fdMax := platformFileDescriptors()
 	return Sys{
 		Procs:        st.Procs,
 		Threads:      st.Threads,
 		ProcsRunning: st.Running,
 		ProcsBlocked: st.Blocked,
 		FDUsed:       used,
-		FDMax:        max,
+		FDMax:        fdMax,
 	}
 }

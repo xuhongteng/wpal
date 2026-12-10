@@ -18,6 +18,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -33,26 +34,36 @@ const serviceDescription = "轻量级跨平台服务器资源监控看板。"
 
 type wpalService struct{}
 
+// main 只负责分发子命令并决定退出码。
+//
+// 各子命令以返回 error 代替自行调用 os.Exit：这样函数内的 defer（断开服务管理器、
+// 关闭服务句柄）在失败路径上也能正常执行，不会被 os.Exit 直接跳过。
 func main() {
 	if len(os.Args) < 2 {
 		usage()
 		os.Exit(2)
 	}
-	cmd := os.Args[1]
-	switch cmd {
+
+	var err error
+	switch os.Args[1] {
 	case "install":
-		install()
+		err = install()
 	case "remove":
-		remove()
+		err = remove()
 	case "start":
-		start()
+		err = start()
 	case "stop":
-		stop()
+		err = stop()
 	case "run":
-		run()
+		err = run()
 	default:
 		usage()
 		os.Exit(2)
+	}
+
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 }
 
@@ -64,23 +75,27 @@ func exePath() (string, error) {
 	return filepath.Abs(os.Args[0])
 }
 
-func install() {
+// disconnect 断开与服务管理器的连接。
+//
+// 子命令返回后进程即退出，断开失败不影响命令结果，因此显式忽略返回值。
+func disconnect(m *mgr.Mgr) {
+	_ = m.Disconnect()
+}
+
+func install() error {
 	exe, err := exePath()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "获取可执行文件路径失败:", err)
-		os.Exit(1)
+		return fmt.Errorf("获取可执行文件路径失败: %w", err)
 	}
 	m, err := mgr.Connect()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "连接服务管理器失败:", err)
-		os.Exit(1)
+		return fmt.Errorf("连接服务管理器失败: %w", err)
 	}
-	defer m.Disconnect()
+	defer disconnect(m)
 
 	if s, err := m.OpenService(serviceName); err == nil {
-		s.Close()
-		fmt.Println("服务已存在，先执行 remove 再 install")
-		os.Exit(1)
+		_ = s.Close()
+		return errors.New("服务已存在，先执行 remove 再 install")
 	}
 
 	s, err := m.CreateService(serviceName, exe, mgr.Config{
@@ -89,8 +104,7 @@ func install() {
 		StartType:   mgr.StartAutomatic,
 	})
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "创建服务失败:", err)
-		os.Exit(1)
+		return fmt.Errorf("创建服务失败: %w", err)
 	}
 	defer s.Close()
 
@@ -103,72 +117,79 @@ func install() {
 	}
 
 	fmt.Println("服务已安装。执行 'wpal-service start' 启动。")
+	return nil
 }
 
-func remove() {
+func remove() error {
 	m, err := mgr.Connect()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "连接服务管理器失败:", err)
-		os.Exit(1)
+		return fmt.Errorf("连接服务管理器失败: %w", err)
 	}
-	defer m.Disconnect()
+	defer disconnect(m)
+
 	s, err := m.OpenService(serviceName)
 	if err != nil {
 		fmt.Println("服务不存在")
-		return
+		return nil
 	}
 	defer s.Close()
-	s.Control(svc.Stop)
+
+	// 服务可能本就处于停止状态，停止失败不应阻断删除。
+	_, _ = s.Control(svc.Stop)
+
 	if err := s.Delete(); err != nil {
-		fmt.Fprintln(os.Stderr, "删除服务失败:", err)
-		os.Exit(1)
+		return fmt.Errorf("删除服务失败: %w", err)
 	}
 	fmt.Println("服务已移除")
+	return nil
 }
 
-func start() {
+func start() error {
 	m, err := mgr.Connect()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "连接服务管理器失败:", err)
-		os.Exit(1)
+		return fmt.Errorf("连接服务管理器失败: %w", err)
 	}
-	defer m.Disconnect()
+	defer disconnect(m)
+
 	s, err := m.OpenService(serviceName)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "打开服务失败:", err)
-		os.Exit(1)
+		return fmt.Errorf("打开服务失败: %w", err)
 	}
 	defer s.Close()
+
 	if err := s.Start(); err != nil {
-		fmt.Fprintln(os.Stderr, "启动服务失败:", err)
-		os.Exit(1)
+		return fmt.Errorf("启动服务失败: %w", err)
 	}
 	fmt.Println("服务已启动")
+	return nil
 }
 
-func stop() {
+func stop() error {
 	m, err := mgr.Connect()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "连接服务管理器失败:", err)
-		os.Exit(1)
+		return fmt.Errorf("连接服务管理器失败: %w", err)
 	}
-	defer m.Disconnect()
+	defer disconnect(m)
+
 	s, err := m.OpenService(serviceName)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "打开服务失败:", err)
-		os.Exit(1)
+		return fmt.Errorf("打开服务失败: %w", err)
 	}
 	defer s.Close()
-	s.Control(svc.Stop)
+
+	if _, err := s.Control(svc.Stop); err != nil {
+		return fmt.Errorf("停止服务失败: %w", err)
+	}
 	fmt.Println("服务已停止")
+	return nil
 }
 
-func run() {
+func run() error {
 	// 服务控制管理器回调
 	if err := svc.Run(serviceName, &wpalService{}); err != nil {
-		fmt.Fprintln(os.Stderr, "服务运行失败:", err)
-		os.Exit(1)
+		return fmt.Errorf("服务运行失败: %w", err)
 	}
+	return nil
 }
 
 func (s *wpalService) Execute(args []string, r <-chan svc.ChangeRequest, changes chan<- svc.Status) (bool, uint32) {

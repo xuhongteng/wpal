@@ -181,60 +181,6 @@ func mapPsStat(stat string) string {
 	}
 }
 
-// countThreads 通过 ps -axM 让每个线程占一行，统计线程数。
-//
-// ps -M 的输出有两个坑：
-//  1. 它会忽略 -o 自定义格式，固定打印默认列；
-//  2. 同一进程的第 2 个及之后的线程行，USER 与 PID 两列是空的。
-//
-// 但 ps -M 会把同一进程的所有线程连续输出，因此可以「沿用上一个有效 PID」
-// 来归属续行。为避免把 %CPU 列的整数误判成 PID，
-// 只有当解析出的数字确实存在于本次进程表中时才认定为新 PID。
-func countThreads(samples []procSample) int {
-	cmd := exec.Command("ps", "-axM")
-	cmd.Env = append(cmd.Environ(), "LC_ALL=C")
-	out, err := cmd.Output()
-	if err != nil {
-		return 0
-	}
-
-	known := make(map[int32]struct{}, len(samples))
-	for _, s := range samples {
-		known[s.PID] = struct{}{}
-	}
-
-	perPID := make(map[int32]int, len(samples))
-	total := 0
-	last := int32(-1)
-
-	for _, line := range strings.Split(string(out), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			continue
-		}
-
-		pid := last
-		if v, err := strconv.ParseInt(fields[1], 10, 32); err == nil {
-			if _, ok := known[int32(v)]; ok {
-				pid = int32(v)
-				last = pid
-			}
-		}
-		if pid < 0 {
-			continue
-		}
-		perPID[pid]++
-		total++
-	}
-
-	for i := range samples {
-		if n, ok := perPID[samples[i].PID]; ok {
-			samples[i].Threads = n
-		}
-	}
-	return total
-}
-
 // fillCommands 用一次带 PID 列表的 ps 调用补齐上榜进程的完整命令行。
 // 只处理传入的少量进程（榜单长度级别），因此开销可忽略。
 func fillCommands(rows []Proc) map[int]string {
@@ -306,12 +252,12 @@ func countProcsAndThreads() (procs, threads int) {
 // macOS 通过两个 sysctl 暴露全局计数：kern.num_files（已分配）与
 // kern.maxfiles（系统上限）。句柄耗尽会导致进程无法打开新文件或 socket，
 // 是生产环境常见的隐性故障，因此这两项值得单独上报。
-func platformFileDescriptors() (used, max int) {
+func platformFileDescriptors() (used, fdMax int) {
 	if v, err := unix.SysctlUint32("kern.num_files"); err == nil {
 		used = int(v)
 	}
 	if v, err := unix.SysctlUint32("kern.maxfiles"); err == nil {
-		max = int(v)
+		fdMax = int(v)
 	}
-	return used, max
+	return used, fdMax
 }
