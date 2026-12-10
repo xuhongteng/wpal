@@ -290,19 +290,7 @@ func (c *linuxCollector) collectDiskIO(dt float64) []DiskIO {
 	}
 	c.prevDisk = cur
 
-	// 全量输出，只按吞吐降序排列而不截断。
-	//
-	// 截断会让设备集合随负载变化：/metrics 里的 device series 时有时无，
-	// rate() 在设备掉出榜单时断档；看板 KPI 与历史曲线里的总吞吐也会漏算
-	// 排在后面的设备。排序仍然保留，前端只展示前几条，需要的就是最忙的那几个。
-	// macOS 与 Windows 路径本来就不截断，这里对齐三平台行为。
-	sort.Slice(out, func(i, j int) bool {
-		ti := out[i].ReadBPS + out[i].WriteBPS
-		tj := out[j].ReadBPS + out[j].WriteBPS
-		if ti != tj {
-			return ti > tj
-		}
-		return out[i].Name < out[j].Name
-	})
+	// 全量输出、只排序不截断，排序规则与 macOS / Windows 共用同一个函数。
+	sortDiskIOByThroughput(out)
 	return out
 }
