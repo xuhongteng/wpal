@@ -107,7 +107,7 @@ func (c *linuxCollector) readNicSpeed(name string) int {
 		}
 		return 0
 	}
-	b, err := os.ReadFile("/sys/class/net/" + name + "/speed")
+	b, err := os.ReadFile(c.sysPath("class", "net", name, "speed"))
 	if err != nil {
 		c.nicSpeed[name] = -1
 		return 0

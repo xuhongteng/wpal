@@ -87,6 +87,7 @@ func (c *otherCollector) Collect() (*Snapshot, error) {
 		TS:           float64(now.UnixNano()) / 1e9,
 		Procs:        []Proc{},
 		ProcsMem:     []Proc{},
+		Temps:        []TempSensor{},
 		Events:       []Event{},
 		ActiveAlerts: []ActiveAlert{},
 	}

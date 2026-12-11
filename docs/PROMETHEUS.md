@@ -86,6 +86,24 @@ scrape_configs:
 | `wpal_psi_cpu_some_avg10` / `memory` / `io` | gauge | Linux PSI 百分比，非 Linux 恒为 0 |
 | `node_boot_time_seconds` | gauge | 开机时刻（Unix 秒） |
 
+### 硬件温度（仅 Linux，标签 `{chip,sensor,label}`）
+
+| 指标 | 类型 | 说明 |
+|---|---|---|
+| `wpal_hwmon_temp_celsius` | gauge | 传感器当前温度（摄氏度），每个传感器一条样本 |
+| `wpal_hwmon_temp_crit_celsius` | gauge | 驱动上报的临界阈值，**只为提供了阈值的传感器输出** |
+| `wpal_hwmon_temp_high_celsius` | gauge | 驱动上报的高温阈值，**只为提供了阈值的传感器输出** |
+
+口径与边界：
+
+- 用 `wpal_hwmon_` 前缀而不是 node_exporter 的 `node_hwmon_*`：两者共存时同名同标签会撞成重复 series。
+- 阈值族刻意不补 `0`：把缺失的阈值写成 0 会被告警表达式当成「0 度阈值」，一比较就必然误报，
+  因此宁可少一条 series。一个传感器都没提供阈值时，整族不输出。
+- `temps` 为空（macOS / Windows、虚拟机、未挂宿主 `/sys` 的容器）时三个族都不输出，
+  与 swap / inode 族的条件输出口径一致。
+- 只导出温度，不导出风扇转速、电压与功耗：这三类在 hwmon 里的命名与单位更杂，
+  跨机器几乎没有可比性。
+
 ---
 
 ## 速率 gauge 还是累计 counter
@@ -162,8 +180,8 @@ metric_relabel_configs:
 | 自定义标签 | `agent.labels`，注入到所有指标 |
 
 `agent.labels` 里请避开下列已被指标族占用的标签名：`device`、`mountpoint`、`fstype`、
-`state`、`mode`、`cpu`、`virtual`，以及 `wpal_build_info` 的 `version` / `commit` / `go` /
-`os` / `arch`。同名时样本自身的标签会覆盖全局标签，导致维度被悄悄改写。
+`state`、`mode`、`cpu`、`virtual`、`chip`、`sensor`、`label`，以及 `wpal_build_info` 的
+`version` / `commit` / `go` / `os` / `arch`。同名时样本自身的标签会覆盖全局标签，导致维度被悄悄改写。
 
 ---
 
@@ -178,6 +196,7 @@ Wpal 只做「被动响应抓取」这一件事，下列能力刻意不提供：
 - **不协商 OpenMetrics**：只输出 `text/plain; version=0.0.4`（Prometheus、VictoriaMetrics、
   vmagent、Grafana Alloy 均兼容）。
 - **平台无法提供的指标上报 `0`**，不省略指标族，也不让整帧快照失败。
+  硬件温度是唯一例外：无温度数据时整族不输出，阈值缺失时不补 `0`（理由见上文「硬件温度」）。
 
 ---
 

@@ -217,8 +217,31 @@ scrape_configs:
 | 熵池 `entropy` | ✅ | ❌ 恒为 0 | ❌ 恒为 0 |
 | 文件句柄用量 | ✅ | ✅（kern.num_files） | 暂不提供 |
 | swap | ✅ | ✅（交换文件） | ✅（页面文件） |
+| 硬件温度 `temps[]` | ✅（读 `/sys/class/hwmon`） | ❌ 空数组 | ❌ 空数组 |
 
-平台不具备的指标一律记 `0`，绝不会导致整次采集失败。
+平台不具备的标量指标一律记 `0`，列表型指标（`temps[]`）给空数组，绝不会导致整次采集失败。
+
+### Linux 的硬件温度来源
+
+温度只从 hwmon 读，与 `lm-sensors` / `sensors` 命令同源，不需要安装任何东西：
+
+- 枚举 `/sys/class/hwmon/hwmon*/`，`name` 文件作为 `chip`（如 `coretemp-isa-0000`、`nvme`），
+  目录下每个 `tempN_input` 是一个传感器，毫摄氏度换算成摄氏度并保留 1 位小数。
+- `tempN_label` 作为人类可读名称（如 `Package id 0`、`Core 0`），驱动没给就为空。
+- `tempN_high` / `tempN_crit` 是高温与临界阈值，驱动没给就为 `0`——含义是「无阈值」，
+  不是「0 度」，使用方必须先判断大于 0 再拿去比较。
+- 同名芯片（同一型号的多块设备）会**每一块都**拼上目录名（如 `coretemp-isa-0000_hwmon0`、
+  `coretemp-isa-0000_hwmon2`），保证 `(chip, sensor)` 在一台机器内唯一，`/metrics` 不会出现重复
+  series；名字唯一的芯片保持原名不变。
+- 输出顺序固定为「芯片名升序 + 传感器编号数字序」，不会随目录遍历顺序抖动。
+- 只读 hwmon，不读 `/sys/class/thermal`：thermal_zone 是 ACPI 的粗粒度热区，
+  多数机器上只有一两个且与 CPU 实际温度没有对应关系。
+- 温度属于冷档（`collect.slow_interval`，默认 10s），未到采样点时沿用上一帧结果，
+  快照字段始终完整。
+- 虚拟机与未挂载宿主 `/sys` 的容器里 `/sys/class/hwmon` 整个不存在，此时 `temps` 为空数组。
+
+macOS 与 Windows 没有可靠的、非特权的温度读取路径（Apple Silicon 要走未公开的 HID 私有接口，
+Windows 的 WMI 热区常需管理员权限且经常返回无效值），因此刻意不采集，`temps` 恒为空数组。
 
 ### macOS 的逐设备磁盘 I/O 来源
 

@@ -400,3 +400,87 @@ func TestReadPSIAndSwapPaging(t *testing.T) {
 		t.Fatalf("二次换页率期望 20480/40960，得到 %v/%v", in1, out1)
 	}
 }
+
+// TestCollectTempsFromHwmon 校验 hwmon 温度采集的四件事：
+// 毫摄氏度换算、阈值缺失为 0、同名芯片去重、输出顺序稳定。
+func TestCollectTempsFromHwmon(t *testing.T) {
+	sysDir := t.TempDir()
+	t.Setenv("MON_SYS_ROOT", sysDir)
+
+	write := func(dir, file, content string) {
+		p := filepath.Join(sysDir, "class", "hwmon", dir)
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(p, file), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// hwmon0：coretemp，两个传感器；temp1 三项齐全，temp2 没有 high
+	write("hwmon0", "name", "coretemp-isa-0000\n")
+	write("hwmon0", "temp1_input", "45500\n")
+	write("hwmon0", "temp1_label", "Package id 0\n")
+	write("hwmon0", "temp1_high", "80000\n")
+	write("hwmon0", "temp1_crit", "100000\n")
+	write("hwmon0", "temp2_input", "47000\n")
+	write("hwmon0", "temp2_label", "Core 0\n")
+	write("hwmon0", "temp2_crit", "100000\n")
+	// hwmon1：nvme，只有读数，没有标签也没有阈值
+	write("hwmon1", "name", "nvme\n")
+	write("hwmon1", "temp1_input", "38200\n")
+	// hwmon2：与 hwmon0 同名的第二块芯片。
+	// 同名组里的每一块都要拼上目录名：第一块若保留原名，
+	// 设备增减时名字会在「原名」与「带后缀」之间跳变，series 就不稳定了。
+	write("hwmon2", "name", "coretemp-isa-0000\n")
+	write("hwmon2", "temp1_input", "50000\n")
+	// hwmon3：只有风扇，没有温度
+	write("hwmon3", "name", "acpitz\n")
+	write("hwmon3", "fan1_input", "1500\n")
+	// hwmon4：读数不是数字，整条跳过
+	write("hwmon4", "name", "broken\n")
+	write("hwmon4", "temp1_input", "n/a\n")
+
+	c := &linuxCollector{}
+	got := c.collectTemps()
+
+	want := []TempSensor{
+		{Chip: "coretemp-isa-0000_hwmon0", Sensor: "temp1", Label: "Package id 0", Celsius: 45.5, High: 80, Crit: 100},
+		{Chip: "coretemp-isa-0000_hwmon0", Sensor: "temp2", Label: "Core 0", Celsius: 47, Crit: 100},
+		{Chip: "coretemp-isa-0000_hwmon2", Sensor: "temp1", Celsius: 50},
+		{Chip: "nvme", Sensor: "temp1", Celsius: 38.2},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("期望 %d 个传感器，实际 %d 个：%+v", len(want), len(got), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("第 %d 条期望 %+v，实际 %+v", i, want[i], got[i])
+		}
+	}
+}
+
+// TestCollectTempsWithoutHwmon 虚拟机与未挂 sysfs 的容器里 /sys/class/hwmon 整个不存在，
+// 此时必须返回空切片而不是 nil，JSON 才会序列化成 [] 而不是 null。
+func TestCollectTempsWithoutHwmon(t *testing.T) {
+	t.Setenv("MON_SYS_ROOT", filepath.Join(t.TempDir(), "missing"))
+
+	got := (&linuxCollector{}).collectTemps()
+	if got == nil {
+		t.Fatal("应返回空切片而不是 nil")
+	}
+	if len(got) != 0 {
+		t.Fatalf("期望空切片，实际 %+v", got)
+	}
+}
+
+// TestSensorIndexOrdering 传感器编号按数字排序：temp2 必须排在 temp10 前面，
+// 否则前端列表与 /metrics 样本顺序会随目录遍历顺序抖动。
+func TestSensorIndexOrdering(t *testing.T) {
+	if sensorIndex("temp2") >= sensorIndex("temp10") {
+		t.Error("temp2 应排在 temp10 前面")
+	}
+	if sensorIndex("weird") <= sensorIndex("temp99") {
+		t.Error("无法解析的传感器名应排在最后")
+	}
+}

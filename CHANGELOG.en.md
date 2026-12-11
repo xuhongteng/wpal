@@ -7,6 +7,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Linux hardware temperature: enumerate `/sys/class/hwmon` into `temps[]` (`chip` / `sensor` / `label` / `celsius` / `high` / `crit`), sampled on the slow tier; `/metrics` gains `wpal_hwmon_temp_celsius` plus `wpal_hwmon_temp_crit_celsius` / `wpal_hwmon_temp_high_celsius`. Threshold families only emit samples for sensors whose driver reports a threshold and are never padded with `0`. macOS and Windows have no reliable non-privileged path, so `temps` is always an empty array there.
+
 ## [1.1.0] - 2026-12-11
 
 ### Added

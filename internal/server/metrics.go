@@ -347,6 +347,54 @@ func formatPrometheusMetrics(snap *collector.Snapshot, cfg config.AgentConfig, i
 	writeMetric("wpal_psi_memory_some_avg10", "Linux PSI memory some avg10 percentage", "gauge", snap.Sys.PSIMem, nil)
 	writeMetric("wpal_psi_io_some_avg10", "Linux PSI I/O some avg10 percentage", "gauge", snap.Sys.PSIIO, nil)
 
+	// 8. 硬件温度（仅 Linux 从 /sys/class/hwmon 采集）
+	//
+	// 用 wpal_hwmon_ 前缀而不是 node_exporter 的 node_hwmon_*：
+	// 两者共存时同名同标签会撞成重复 series，抓取端无法区分来源。
+	// 列表为空（macOS / Windows、虚拟机、容器未挂 sysfs）时整族不输出，
+	// 与 swap / inode 族的条件输出口径一致。
+	if len(snap.Temps) > 0 {
+		tempLabels := func(t collector.TempSensor) map[string]string {
+			return map[string]string{"chip": t.Chip, "sensor": t.Sensor, "label": t.Label}
+		}
+
+		writeHeader(&buf, "wpal_hwmon_temp_celsius", "Hardware temperature sensor reading in degrees Celsius", "gauge")
+		for _, t := range snap.Temps {
+			writeSample(&buf, "wpal_hwmon_temp_celsius", globalLabels, tempLabels(t),
+				strconv.FormatFloat(t.Celsius, 'f', 1, 64))
+		}
+
+		// 阈值族只为驱动确实上报了阈值的传感器输出样本。
+		// 缺失时写 0 会被告警表达式当成「0 度阈值」，一比较就必然误报，
+		// 因此宁可少一条 series，也不给一个假的阈值；一个样本都没有时整族不输出。
+		crit := make([]collector.TempSensor, 0, len(snap.Temps))
+		high := make([]collector.TempSensor, 0, len(snap.Temps))
+		for _, t := range snap.Temps {
+			if t.Crit > 0 {
+				crit = append(crit, t)
+			}
+			if t.High > 0 {
+				high = append(high, t)
+			}
+		}
+
+		if len(crit) > 0 {
+			writeHeader(&buf, "wpal_hwmon_temp_crit_celsius", "Critical temperature threshold reported by the sensor in degrees Celsius", "gauge")
+			for _, t := range crit {
+				writeSample(&buf, "wpal_hwmon_temp_crit_celsius", globalLabels, tempLabels(t),
+					strconv.FormatFloat(t.Crit, 'f', 1, 64))
+			}
+		}
+
+		if len(high) > 0 {
+			writeHeader(&buf, "wpal_hwmon_temp_high_celsius", "High temperature threshold reported by the sensor in degrees Celsius", "gauge")
+			for _, t := range high {
+				writeSample(&buf, "wpal_hwmon_temp_high_celsius", globalLabels, tempLabels(t),
+					strconv.FormatFloat(t.High, 'f', 1, 64))
+			}
+		}
+	}
+
 	return buf.Bytes()
 }
 

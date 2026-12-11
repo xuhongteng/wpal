@@ -90,6 +90,26 @@ dropping the family, so alerting expressions never see a gap.
 | `wpal_psi_cpu_some_avg10` / `memory` / `io` | gauge | Linux PSI percentages; always 0 off Linux |
 | `node_boot_time_seconds` | gauge | Boot time (Unix seconds) |
 
+### Hardware temperature (Linux only, labels `{chip,sensor,label}`)
+
+| Metric | Type | Description |
+|---|---|---|
+| `wpal_hwmon_temp_celsius` | gauge | Current sensor reading in degrees Celsius, one sample per sensor |
+| `wpal_hwmon_temp_crit_celsius` | gauge | Critical threshold from the driver, **only for sensors that report one** |
+| `wpal_hwmon_temp_high_celsius` | gauge | High threshold from the driver, **only for sensors that report one** |
+
+Semantics and boundaries:
+
+- The `wpal_hwmon_` prefix is deliberate instead of node_exporter's `node_hwmon_*`: with both
+  exporters on one host, identical names and labels would collide into duplicate series.
+- Threshold families are never padded with `0`: a missing threshold written as 0 reads as "0 °C
+  threshold" to an alert expression and fires on every comparison, so a series is omitted instead.
+  When no sensor reports a threshold, the whole family is omitted.
+- When `temps` is empty (macOS / Windows, VMs, containers without the host `/sys`), none of the
+  three families is emitted — the same conditional behaviour as the swap and inode families.
+- Only temperature is exported, not fan speed, voltage or power: their hwmon naming and units are
+  far less consistent and barely comparable across machines.
+
 ---
 
 ## Rate gauge or cumulative counter
@@ -174,9 +194,9 @@ metric_relabel_configs:
 | Custom labels | `agent.labels`, injected into every metric |
 
 Avoid these label names in `agent.labels`, because metric families already use them: `device`,
-`mountpoint`, `fstype`, `state`, `mode`, `cpu`, `virtual`, plus `wpal_build_info`'s
-`version` / `commit` / `go` / `os` / `arch`. On a name clash the per-sample label silently
-overrides the global one.
+`mountpoint`, `fstype`, `state`, `mode`, `cpu`, `virtual`, `chip`, `sensor`, `label`, plus
+`wpal_build_info`'s `version` / `commit` / `go` / `os` / `arch`. On a name clash the per-sample
+label silently overrides the global one.
 
 ---
 
@@ -192,7 +212,9 @@ Wpal only does "respond to scrapes". The following are deliberately out of scope
 - **No OpenMetrics negotiation**: only `text/plain; version=0.0.4` (compatible with Prometheus,
   VictoriaMetrics, vmagent and Grafana Alloy).
 - **Metrics a platform cannot provide are reported as `0`**: families are never dropped, and a
-  missing source never fails the whole snapshot.
+  missing source never fails the whole snapshot. Hardware temperature is the one exception: the
+  families are omitted when there is no temperature data, and missing thresholds are not padded
+  with `0` (see "Hardware temperature" above).
 
 ---
 

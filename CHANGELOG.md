@@ -7,6 +7,12 @@
 
 [中文](CHANGELOG.md) · [English](CHANGELOG.en.md)
 
+## [未发布]
+
+### 新增
+
+- Linux 硬件温度采集：枚举 `/sys/class/hwmon` 输出 `temps[]`（`chip` / `sensor` / `label` / `celsius` / `high` / `crit`），按冷档采样；`/metrics` 新增 `wpal_hwmon_temp_celsius` 与 `wpal_hwmon_temp_crit_celsius` / `wpal_hwmon_temp_high_celsius`。阈值族只为驱动上报了阈值的传感器输出样本，缺失不补 `0`。macOS 与 Windows 没有可靠的非特权读取路径，`temps` 恒为空数组。
+
 ## [1.1.0] - 2026-12-11
 
 ### 新增

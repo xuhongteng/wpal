@@ -18,6 +18,12 @@ type Snapshot struct {
 	Procs    []Proc  `json:"procs"`
 	ProcsMem []Proc  `json:"procs_mem"`
 	Sys      Sys     `json:"sys"`
+	// Temps 是硬件温度传感器列表。
+	//
+	// 目前只有 Linux 从 /sys/class/hwmon 采集；macOS 与 Windows 没有可靠的
+	// 非特权读取路径，按「平台无法提供就上报空值」的约定给空切片，
+	// 前端与抓取端据此判断「这台机器没有温度数据」而不是「温度是 0」。
+	Temps []TempSensor `json:"temps"`
 
 	// 以下两字段由采样器填充，采集器保持为空切片以序列化成 [] 而非 null。
 	Events       []Event       `json:"events"`
@@ -182,6 +188,25 @@ type Sys struct {
 	PSICPU           float64 `json:"psi_cpu"`
 	PSIMem           float64 `json:"psi_mem"`
 	PSIIO            float64 `json:"psi_io"`
+}
+
+// TempSensor 单个硬件温度传感器。
+//
+// 字段语义对齐 hwmon：chip 是芯片名（/sys/class/hwmon/hwmonN/name），
+// sensor 是该芯片下的传感器编号（tempN），两者组合在一台机器内唯一。
+type TempSensor struct {
+	Chip   string `json:"chip"`
+	Sensor string `json:"sensor"`
+	// Label 是驱动提供的人类可读名称（如 "Core 0"、"Package id 0"），没有则为空。
+	Label string `json:"label"`
+	// Celsius 是当前温度（摄氏度）。
+	Celsius float64 `json:"celsius"`
+	// High / Crit 是驱动上报的高温与临界阈值（摄氏度）。
+	//
+	// 驱动没有暴露对应 sysfs 文件时为 0，含义是「无阈值」而不是「0 度」，
+	// 使用方必须先判断是否大于 0 再拿它做比较。
+	High float64 `json:"high"`
+	Crit float64 `json:"crit"`
 }
 
 // Event 一条告警事件。

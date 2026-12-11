@@ -220,8 +220,41 @@ boot, meant for `rate()` aggregation over any window on the Prometheus side.
 | Entropy pool `entropy` | ✅ | ❌ always 0 | ❌ always 0 |
 | open file descriptors | ✅ | ✅ (kern.num_files) | not yet exposed |
 | swap | ✅ | ✅ (swapfile) | ✅ (pagefile) |
+| Hardware temperature `temps[]` | ✅ (reads `/sys/class/hwmon`) | ❌ empty array | ❌ empty array |
 
-Unavailable metrics are reported as `0`; they never abort a snapshot.
+Scalar metrics a platform cannot provide are reported as `0`; list metrics (`temps[]`) get an empty
+array. Neither ever aborts a snapshot.
+
+### Where Linux hardware temperature comes from
+
+Temperatures are read from hwmon only — the same source `lm-sensors` / `sensors` uses, with nothing
+to install:
+
+- Enumerate `/sys/class/hwmon/hwmon*/`; the `name` file becomes `chip` (e.g. `coretemp-isa-0000`,
+  `nvme`), and every `tempN_input` in that directory is one sensor, converted from millidegrees to
+  degrees Celsius with one decimal.
+- `tempN_label` becomes the human-readable name (e.g. `Package id 0`, `Core 0`); empty when the
+  driver does not provide one.
+- `tempN_high` / `tempN_crit` are the high and critical thresholds. They are `0` when the driver
+  does not expose them, which means "no threshold", not "0 °C" — compare only after checking they
+  are greater than 0.
+- Chips sharing a name (several devices of the same model) get the directory name appended on
+  **every** member of the group (e.g. `coretemp-isa-0000_hwmon0`, `coretemp-isa-0000_hwmon2`) so
+  that `(chip, sensor)` stays unique per host and `/metrics` never emits duplicate series; chips
+  with a unique name keep it unchanged.
+- Output order is fixed: chip name ascending, then sensor number in numeric order, so it never
+  jitters with directory iteration order.
+- Only hwmon is read, never `/sys/class/thermal`: thermal zones are coarse ACPI regions that on
+  most machines do not correspond to actual CPU temperature.
+- Temperature is a slow-tier item (`collect.slow_interval`, 10s by default); between samples the
+  previous frame is reused, so the snapshot stays complete.
+- On VMs and in containers without the host `/sys` mounted, `/sys/class/hwmon` does not exist at
+  all and `temps` is an empty array.
+
+macOS and Windows have no reliable non-privileged path to temperatures (Apple Silicon needs an
+undocumented private HID interface; Windows WMI thermal zones usually require administrator rights
+and often return invalid values), so temperature is deliberately not collected there and `temps`
+is always an empty array.
 
 ### Where macOS per-device disk I/O comes from
 
