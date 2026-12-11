@@ -60,6 +60,10 @@ RATE_PATHS = [
     "disk.io.0.write_bps",
 ]
 
+# 说明：temps[]（硬件温度）是 Go 侧新增字段，Python 参考实现不提供，
+# 因此不参与 parity 比对。它的正确性由 internal/collector 的 Linux 用例
+# 与 internal/server 的 /metrics 用例覆盖。
+
 
 def get(d, path, default=None):
     cur = d

@@ -226,6 +226,48 @@ func TestFormatPrometheusMetricsSelfObservability(t *testing.T) {
 	}
 }
 
+// TestFormatPrometheusMetricsTemps 温度族的三条规则：
+// 读数全量输出；阈值族只为驱动给了阈值的传感器输出样本（写 0 会被当成 0 度阈值）；
+// 列表为空（macOS / Windows、虚拟机、未挂 sysfs 的容器）时整族不输出。
+func TestFormatPrometheusMetricsTemps(t *testing.T) {
+	snap := fullTestSnapshot()
+	snap.Temps = []collector.TempSensor{
+		{Chip: "coretemp-isa-0000", Sensor: "temp1", Label: "Package id 0", Celsius: 45.5, High: 80, Crit: 100},
+		{Chip: "coretemp-isa-0000", Sensor: "temp2", Label: "Core 0", Celsius: 47, Crit: 100},
+		{Chip: "nvme", Sensor: "temp1", Celsius: 38.2},
+	}
+	text := string(formatPrometheusMetrics(snap, config.AgentConfig{}, time.Second))
+
+	for _, want := range []string{
+		"# TYPE wpal_hwmon_temp_celsius gauge",
+		`wpal_hwmon_temp_celsius{chip="coretemp-isa-0000",instance="node-c2-01",label="Package id 0",sensor="temp1"} 45.5`,
+		`wpal_hwmon_temp_celsius{chip="coretemp-isa-0000",instance="node-c2-01",label="Core 0",sensor="temp2"} 47.0`,
+		`wpal_hwmon_temp_celsius{chip="nvme",instance="node-c2-01",sensor="temp1"} 38.2`,
+		"# TYPE wpal_hwmon_temp_crit_celsius gauge",
+		`wpal_hwmon_temp_crit_celsius{chip="coretemp-isa-0000",instance="node-c2-01",label="Core 0",sensor="temp2"} 100.0`,
+		"# TYPE wpal_hwmon_temp_high_celsius gauge",
+		`wpal_hwmon_temp_high_celsius{chip="coretemp-isa-0000",instance="node-c2-01",label="Package id 0",sensor="temp1"} 80.0`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("缺少预期温度样本 %q\n输出全貌:\n%s", want, text)
+		}
+	}
+
+	// 没有阈值的传感器不得出现在阈值族里
+	if strings.Contains(text, `wpal_hwmon_temp_crit_celsius{chip="nvme"`) {
+		t.Error("驱动未上报临界阈值的传感器不应输出 crit 样本")
+	}
+	if strings.Contains(text, `wpal_hwmon_temp_high_celsius{chip="coretemp-isa-0000",instance="node-c2-01",label="Core 0"`) {
+		t.Error("驱动未上报高温阈值的传感器不应输出 high 样本")
+	}
+
+	// 无温度数据时整族不输出
+	emptyText := string(formatPrometheusMetrics(fullTestSnapshot(), config.AgentConfig{}, time.Second))
+	if strings.Contains(emptyText, "wpal_hwmon") {
+		t.Errorf("无温度数据时不应输出温度指标族:\n%s", emptyText)
+	}
+}
+
 func TestFormatPrometheusMetricsExpositionOrder(t *testing.T) {
 	text := string(formatPrometheusMetrics(fullTestSnapshot(), config.AgentConfig{}, time.Second))
 	lines := strings.Split(strings.TrimSpace(text), "\n")

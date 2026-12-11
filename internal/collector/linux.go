@@ -79,10 +79,11 @@ type linuxCollector struct {
 	cachedProcCount int
 	cachedThreads   int
 
-	// 冷档缓存：TCP 连接状态。
+	// 冷档缓存：TCP 连接状态与硬件温度。
 	slowAt         time.Time
 	cachedTCP      map[string]int
 	cachedTCPTotal int
+	cachedTemps    []TempSensor
 }
 
 func newCollector(opts Options) Collector {
@@ -100,6 +101,7 @@ func newCollector(opts Options) Collector {
 		nicSpeed:       map[string]int{},
 		cachedProcs:    []Proc{},
 		cachedProcsMem: []Proc{},
+		cachedTemps:    []TempSensor{},
 		pageSize:       int64(os.Getpagesize()),
 		prevAt:         time.Now(),
 		primaryIP:      detectPrimaryIP(),
@@ -120,6 +122,15 @@ func (c *linuxCollector) procPath(elems ...string) string {
 	return filepath.Join(append([]string{root}, elems...)...)
 }
 
+// sysPath 返回 sysfs 路径（容器内可通过 MON_SYS_ROOT 指向宿主 sysfs）。
+func (c *linuxCollector) sysPath(elems ...string) string {
+	root := os.Getenv("MON_SYS_ROOT")
+	if root == "" {
+		root = "/sys"
+	}
+	return filepath.Join(append([]string{root}, elems...)...)
+}
+
 func (c *linuxCollector) Collect() (*Snapshot, error) {
 	now := time.Now()
 	dt := now.Sub(c.prevAt).Seconds()
@@ -131,6 +142,7 @@ func (c *linuxCollector) Collect() (*Snapshot, error) {
 		TS:           float64(now.UnixNano()) / 1e9,
 		Procs:        []Proc{},
 		ProcsMem:     []Proc{},
+		Temps:        []TempSensor{},
 		Events:       []Event{},
 		ActiveAlerts: []ActiveAlert{},
 	}
@@ -167,10 +179,11 @@ func (c *linuxCollector) Collect() (*Snapshot, error) {
 	}
 	snap.Procs, snap.ProcsMem = c.cachedProcs, c.cachedProcsMem
 
-	// ---- 冷档：TCP 连接状态 ----
+	// ---- 冷档：TCP 连接状态与硬件温度 ----
 	//
 	// 需要遍历 /proc/net/tcp 与 tcp6 全部条目，连接数多时开销可观，
 	// 而它只用于界面上的一行连接数提示。
+	// 温度同理：热惯性决定了它变化很慢，而枚举 hwmon 要读几十个小文件。
 	if shouldSample(c.slowAt, now, c.opts.SlowInterval) {
 		c.cachedTCP = c.collectTCP()
 		total := 0
@@ -178,9 +191,11 @@ func (c *linuxCollector) Collect() (*Snapshot, error) {
 			total += v
 		}
 		c.cachedTCPTotal = total
+		c.cachedTemps = c.collectTemps()
 		c.slowAt = now
 	}
 	snap.Net.TCP, snap.Net.TCPTotal = c.cachedTCP, c.cachedTCPTotal
+	snap.Temps = c.cachedTemps
 
 	snap.Sys = c.collectSys(c.cachedThreads, snap.CPU)
 
