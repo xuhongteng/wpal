@@ -429,7 +429,9 @@ func TestCollectTempsFromHwmon(t *testing.T) {
 	// hwmon1：nvme，只有读数，没有标签也没有阈值
 	write("hwmon1", "name", "nvme\n")
 	write("hwmon1", "temp1_input", "38200\n")
-	// hwmon2：与 hwmon0 同名的第二块芯片，必须靠目录名区分，否则 /metrics 会撞 series
+	// hwmon2：与 hwmon0 同名的第二块芯片。
+	// 同名组里的每一块都要拼上目录名：第一块若保留原名，
+	// 设备增减时名字会在「原名」与「带后缀」之间跳变，series 就不稳定了。
 	write("hwmon2", "name", "coretemp-isa-0000\n")
 	write("hwmon2", "temp1_input", "50000\n")
 	// hwmon3：只有风扇，没有温度
@@ -443,8 +445,8 @@ func TestCollectTempsFromHwmon(t *testing.T) {
 	got := c.collectTemps()
 
 	want := []TempSensor{
-		{Chip: "coretemp-isa-0000", Sensor: "temp1", Label: "Package id 0", Celsius: 45.5, High: 80, Crit: 100},
-		{Chip: "coretemp-isa-0000", Sensor: "temp2", Label: "Core 0", Celsius: 47, Crit: 100},
+		{Chip: "coretemp-isa-0000_hwmon0", Sensor: "temp1", Label: "Package id 0", Celsius: 45.5, High: 80, Crit: 100},
+		{Chip: "coretemp-isa-0000_hwmon0", Sensor: "temp2", Label: "Core 0", Celsius: 47, Crit: 100},
 		{Chip: "coretemp-isa-0000_hwmon2", Sensor: "temp1", Celsius: 50},
 		{Chip: "nvme", Sensor: "temp1", Celsius: 38.2},
 	}

@@ -238,9 +238,10 @@ to install:
 - `tempN_high` / `tempN_crit` are the high and critical thresholds. They are `0` when the driver
   does not expose them, which means "no threshold", not "0 °C" — compare only after checking they
   are greater than 0.
-- Chips sharing a name (several devices of the same model) get the directory name appended
-  (e.g. `coretemp-isa-0000_hwmon2`) so that `(chip, sensor)` stays unique per host and `/metrics`
-  never emits duplicate series.
+- Chips sharing a name (several devices of the same model) get the directory name appended on
+  **every** member of the group (e.g. `coretemp-isa-0000_hwmon0`, `coretemp-isa-0000_hwmon2`) so
+  that `(chip, sensor)` stays unique per host and `/metrics` never emits duplicate series; chips
+  with a unique name keep it unchanged.
 - Output order is fixed: chip name ascending, then sensor number in numeric order, so it never
   jitters with directory iteration order.
 - Only hwmon is read, never `/sys/class/thermal`: thermal zones are coarse ACPI regions that on

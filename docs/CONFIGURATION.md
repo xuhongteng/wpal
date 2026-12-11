@@ -230,8 +230,9 @@ scrape_configs:
 - `tempN_label` 作为人类可读名称（如 `Package id 0`、`Core 0`），驱动没给就为空。
 - `tempN_high` / `tempN_crit` 是高温与临界阈值，驱动没给就为 `0`——含义是「无阈值」，
   不是「0 度」，使用方必须先判断大于 0 再拿去比较。
-- 同名芯片（同一型号的多块设备）会拼上目录名（如 `coretemp-isa-0000_hwmon2`），
-  保证 `(chip, sensor)` 在一台机器内唯一，`/metrics` 不会出现重复 series。
+- 同名芯片（同一型号的多块设备）会**每一块都**拼上目录名（如 `coretemp-isa-0000_hwmon0`、
+  `coretemp-isa-0000_hwmon2`），保证 `(chip, sensor)` 在一台机器内唯一，`/metrics` 不会出现重复
+  series；名字唯一的芯片保持原名不变。
 - 输出顺序固定为「芯片名升序 + 传感器编号数字序」，不会随目录遍历顺序抖动。
 - 只读 hwmon，不读 `/sys/class/thermal`：thermal_zone 是 ACPI 的粗粒度热区，
   多数机器上只有一两个且与 CPU 实际温度没有对应关系。
